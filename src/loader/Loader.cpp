@@ -65,6 +65,14 @@ LoaderStatus Loader::loadImage(const PEFile& pe, Module& module) {
 		return status;
 	}
 
+	status = setSectionProtections(pe, module);
+	if (status != LoaderStatus::Success) {
+		std::cout
+			<< "[ERROR] Failed to set protections for " << module.name
+			<< " (status " << loaderStatusString(status) << ")\n";
+		return status;
+	}
+
 
 	// Move to after protections are set
 	module.state = ModuleState::Loaded;
@@ -970,30 +978,68 @@ LoaderStatus Loader::resolveForwarder(const std::string& forwarder, ptr_t parent
 	);
 }
 
+
+// Set protections for a single image
 LoaderStatus Loader::setSectionProtections(const PEFile& pe, Module& module) {
 
-	//for (auto it : process_.getLoadOrder()) {
-	//
-	//	uint64_t base = it->baseAddress;
-	//	
-	//	IMAGE_DOS_HEADER dos{};
-	//	MemoryStatus status = process_.memory().read(base, &dos, sizeof(IMAGE_DOS_HEADER));
-	//	if (status != MemoryStatus::Success) return LoaderStatus::SectionProtectionUpdateFailed;
-
-	//	IMAGE_NT_HEADERS nt{};
-	//	status = process_.memory().read(dos.e_lfanew, &nt, sizeof(IMAGE_NT_HEADERS));
-	//	if (status != MemoryStatus::Success) return LoaderStatus::SectionProtectionUpdateFailed;
-
-	//	
+	auto nt = pe.ntHeaders();
 
 
+	for (size_t i = 0; i < nt.FileHeader.NumberOfSections; i++) {
 
+		auto sectionOpt = pe.sectionHeader(i);
 
-	//}
+		if (!sectionOpt) {
 
+			process_.memory().release(module.baseAddress);
+			return LoaderStatus::SectionReadFailed;
+		}
+
+		IMAGE_SECTION_HEADER section = *sectionOpt;
+
+		ptr_t sectionAddr = module.baseAddress + section.VirtualAddress;
+
+		size_t mappedSize = section.Misc.VirtualSize;
+		
+		PageProtection protection = decodeProtection(section.Characteristics);
+		MemoryStatus status = process_.memory().protect(sectionAddr, mappedSize, protection);
+
+		if (status != MemoryStatus::Success) {
+			return LoaderStatus::SectionProtectionUpdateFailed;
+		}
+	}
 
 	return LoaderStatus::Success;
 }
+
+PageProtection Loader::decodeProtection(uint32_t characteristics) {
+	
+	const bool x = (characteristics & 0x20000000) != 0;
+	const bool r = (characteristics & 0x40000000) != 0;
+	const bool w = (characteristics & 0x80000000) != 0;
+	
+	if (x) {
+		if (w) {
+
+			// No execute write only?
+			return PageProtection::ExecuteReadWrite;
+		}
+
+		return r
+			? PageProtection::ExecuteRead
+			: PageProtection::Execute;
+	}
+
+	if (w) {
+		return PageProtection::ReadWrite;
+	}
+
+	return r
+		? PageProtection::ReadOnly
+		: PageProtection::NoAccess;
+
+	}
+
 
 
 }

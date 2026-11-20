@@ -24,6 +24,8 @@ namespace emu {
         LoaderStatus resolveForwarder(const std::string& forwarder, uint64_t parentModuleBase, uint64_t* addrOut, size_t depth = 0);
         LoaderStatus resolveExportRva(uint64_t hmodule, win::DWORD functionRva, win::DWORD exportDirRva, win::DWORD exportDirSize, uint64_t* addrOut, size_t depth = 0);
 
+        PageProtection decodeProtection(uint32_t characteristics);
+
         
 
 
