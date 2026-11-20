@@ -4,6 +4,7 @@
 #include "windows/WinStructs.h"
 #include <iostream>
 
+using win::TEB;
 using win::PEB;
 using win::PEB_LDR_DATA;
 using win::LDR_DATA_TABLE_ENTRY;
@@ -14,10 +15,11 @@ using win::UNICODE_STRING;
 
 namespace emu {
 
+
 	MemoryStatus Process::initializePeb() {
 
-		uint64_t pebAddress;
-		uint64_t ldrAddress;
+		ptr_t pebAddress;
+		ptr_t ldrAddress;
 
 		PEB peb;
 		PEB_LDR_DATA ldr;

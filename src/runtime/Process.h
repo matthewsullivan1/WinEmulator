@@ -4,6 +4,8 @@
 #include "memory/MemoryManager.h"
 #include "runtime/ModuleManager.h"
 #include "memory/GuestMemory.h"
+#include "common/Types.h"
+#include "Thread.h"
 
 namespace emu {
 
@@ -24,6 +26,7 @@ namespace emu {
 		}
 
 		MemoryStatus initializePeb();
+		MemoryStatus initializeTeb();
 		MemoryStatus linkModulesList();
 
 	private:
@@ -31,7 +34,6 @@ namespace emu {
 		MemoryManager memoryManager_;
 		ModuleManager moduleManager_;
 
-		uint64_t pebAddress_ = 0;
-		uint64_t tebAddress_ = 0;
+		ptr_t pebAddress_ = 0;
 	};
 }
