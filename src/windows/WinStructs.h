@@ -3,14 +3,40 @@
 #include "NtStructs.h"
 
 namespace win {
+
+	struct TEB {
+		uint64_t CurrentSeh;
+		uint64_t StackBase;
+		uint64_t StackLimit;
+		uint64_t SubSystemTib;
+		uint64_t FiberData;
+		uint64_t ArbitraryDataSlot;
+		uint64_t TebAddress;
+		uint64_t EnvironmentPointer;
+		uint64_t ProcessId;
+		uint64_t RpcHandle;
+		uint64_t TlsAddress;
+		uint64_t PebAddress;
+		uint32_t LastError;
+		uint32_t CriticalSectionCount;
+		uint64_t CsrClientThreadAddress;
+		uint64_t Win32ThreadInfo;
+		BYTE Win32ClientInfo[124];
+		uint64_t ReservedWow64;
+		uint32_t CurrentLocale;
+		uint32_t FpSwStatusReg;
+		BYTE ReservedOS[216];
+	};
+
+	// Get reserved fields from geoff chappell
 	struct PEB {
 		BYTE							Reserved1[2];
 		BYTE							BeingDebugged;
 		BYTE							Reserved2[1];
 		uint64_t						Reserved3[1];
-		uint64_t							ImageBaseAddress;
-		uint64_t							Ldr;
-		uint64_t							ProcessParameters = 0;
+		uint64_t						ImageBaseAddress;
+		uint64_t						Ldr;
+		uint64_t						ProcessParameters = 0;
 		uint64_t                        Reserved4[3];
 		uint64_t                        AtlThunkSListPtr;
 		uint64_t                        Reserved5;
@@ -20,7 +46,7 @@ namespace win {
 		DWORD							AtlThunkSListPtr32;
 		uint64_t                        Reserved9[45];
 		BYTE							Reserved10[96];
-		uint64_t							PostProcessInitRoutine;
+		uint64_t						PostProcessInitRoutine;
 		BYTE							Reserved11[128];
 		uint64_t						Reserved12[1];
 		DWORD							SessionId = 0;
