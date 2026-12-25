@@ -8,3 +8,6 @@ OLD/
 
 packages/
 packages.config
+
+.DS_Store
+.vscode/
