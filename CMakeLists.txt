@@ -38,6 +38,12 @@ target_link_libraries(imgui PUBLIC
     OpenGL::GL
 )
 
+if(APPLE OR WIN32)
+    target_sources(imgui PRIVATE src/gui/ImGuiDebug.cpp)
+    target_include_directories(imgui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/gui)
+    target_compile_definitions(imgui PUBLIC IMGUI_USER_CONFIG="ImGuiConfig.h")
+endif()
+
 add_library(emu_core STATIC
     src/memory/GuestMemory.cpp
     src/memory/MemoryManager.cpp
@@ -62,6 +68,11 @@ target_compile_features(emu_core PUBLIC cxx_std_23)
 
 add_executable(WinEmulator
     src/main.cpp
+    src/gui/MemoryView.cpp
+)
+
+target_include_directories(WinEmulator PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui_club/imgui_memory_editor
 )
 
 target_link_libraries(WinEmulator PRIVATE
