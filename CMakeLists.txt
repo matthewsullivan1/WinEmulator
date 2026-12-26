@@ -1,0 +1,76 @@
+cmake_minimum_required(VERSION 3.20)
+project(MyProject LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# GLFW
+set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+
+add_subdirectory(external/glfw)
+
+find_package(OpenGL REQUIRED)
+
+# Dear ImGui
+set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui)
+
+add_library(imgui STATIC
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+    ${IMGUI_DIR}/imgui_demo.cpp
+
+    ${IMGUI_DIR}/backends/imgui_impl_glfw.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
+)
+
+target_include_directories(imgui PUBLIC
+    ${IMGUI_DIR}
+    ${IMGUI_DIR}/backends
+)
+
+target_link_libraries(imgui PUBLIC
+    glfw
+    OpenGL::GL
+)
+
+add_library(emu_core STATIC
+    src/memory/GuestMemory.cpp
+    src/memory/MemoryManager.cpp
+    
+    src/pe/PEFile.cpp
+
+    src/loader/ApiSetResolver.cpp
+    src/loader/Loader.cpp
+
+    src/runtime/Process.cpp
+    src/runtime/Thread.cpp
+    src/runtime/ModuleManager.cpp
+    src/runtime/RuntimeBootstrap.cpp
+)
+
+target_include_directories(emu_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/external/utfcpp/source
+)
+
+target_compile_features(emu_core PUBLIC cxx_std_23)
+
+add_executable(WinEmulator
+    src/main.cpp
+)
+
+target_link_libraries(WinEmulator PRIVATE
+    emu_core
+    imgui
+)
+
+if(APPLE)
+    target_compile_definitions(imgui PUBLIC
+        GL_SILENCE_DEPRECATION
+    )
+endif()
