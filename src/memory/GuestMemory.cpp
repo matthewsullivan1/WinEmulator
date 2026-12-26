@@ -1,5 +1,7 @@
 // GuestMemory.cpp 
 #include "GuestMemory.h"
+#include <algorithm>
+#include <cstring>
 
 namespace emu {
 
@@ -105,7 +107,7 @@ namespace emu {
 			Page& page = pages_.at(pageBase);
 			size_t bytesToCopy = std::min(remaining, PAGE_SIZE - offset);
 
-			memcpy(page.data.data() + offset, in, bytesToCopy);
+			std::memcpy(page.data.data() + offset, in, bytesToCopy);
 
 			in += bytesToCopy;
 			currentAddr += bytesToCopy;

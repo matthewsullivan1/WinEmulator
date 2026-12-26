@@ -10,6 +10,12 @@
 #include <string_view>
 #include <iostream>
 
+#include <GLFW/glfw3.h>
+#include "imgui.h"
+#include "imgui_impl_glfw.h"
+#include "imgui_impl_opengl3.h"
+
+
 void testApiSetResolver(const emu::ApiSetResolver& resolver) {
     struct TestCase {
         std::string_view contract;
@@ -45,19 +51,104 @@ void testApiSetResolver(const emu::ApiSetResolver& resolver) {
     std::cout << "\nPassed " << passed << "/" << tests.size() << " tests\n";
 }
 
-int main() {
-    emu::Process p;
-    const std::filesystem::path api = "guest/windows/system32/apisetschema.dll";
-    const std::filesystem::path prog = "guest/prog.exe";
+int main(int argc, char** argv) {
 
-	emu::ApiSetResolver a;
-    if (!a.initialize(api)) {
+
+
+    if (!glfwInit()){
+        return 1;
+    }
+    // Configure OpenGL context
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
+    glfwWindowHint(GLFW_OPENGL_PROFILE,
+                   GLFW_OPENGL_CORE_PROFILE);
+
+    #ifdef __APPLE__
+        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+    #endif
+
+    GLFWwindow* window = glfwCreateWindow(
+        1280, 720, "My Project", nullptr, nullptr
+    );
+
+    if (!window)
+    {
+        glfwTerminate();
         return 1;
     }
 
+    glfwMakeContextCurrent(window);
+    glfwSwapInterval(1);
 
-    emu::Loader l(p, a);
-    LoaderStatus status = l.loadExecutable(prog);
+    // Initialize ImGui
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGui::StyleColorsDark();
+
+    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    ImGui_ImplOpenGL3_Init("#version 150");
+
+    // Main loop
+    while (!glfwWindowShouldClose(window))
+    {
+        glfwPollEvents();
+
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+
+        // Your GUI code
+        ImGui::ShowDemoWindow();
+
+        // Render
+        ImGui::Render();
+
+        int width, height;
+        glfwGetFramebufferSize(window, &width, &height);
+
+        glViewport(0, 0, width, height);
+        glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        ImGui_ImplOpenGL3_RenderDrawData(
+            ImGui::GetDrawData()
+        );
+
+        glfwSwapBuffers(window);
+    }
+
+    // Cleanup
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+
+    glfwDestroyWindow(window);
+    glfwTerminate();
+
+    return 0;
+
+
+
+
+
+
+
+
+
+
+    // emu::Process p;
+    // const std::filesystem::path api = "guest/windows/system32/apisetschema.dll";
+    // const std::filesystem::path prog = "guest/prog.exe";
+
+	// emu::ApiSetResolver a;
+    // if (!a.initialize(api)) {
+    //     return 1;
+    // }
+
+
+    // emu::Loader l(p, a);
+    // LoaderStatus status = l.loadExecutable(prog);
 
 
 

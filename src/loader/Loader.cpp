@@ -1,8 +1,8 @@
 // Loader.cpp
 
 #include "Loader.h"
-#include "ApiSet.h"
 
+#include <algorithm>
 #include <iostream>
 #include <filesystem>
 
@@ -438,7 +438,7 @@ LoaderStatus Loader::resolveImageImports(const PEFile& pe, Module& currentModule
 			}
 		}
 
-		if (dependency != &currentModule && find(currentModule.dependencies.begin(), currentModule.dependencies.end(), dependency) == currentModule.dependencies.end()) {
+		if (dependency != &currentModule && std::find(currentModule.dependencies.begin(), currentModule.dependencies.end(), dependency) == currentModule.dependencies.end()) {
 			currentModule.dependencies.push_back(dependency);
 		}
 

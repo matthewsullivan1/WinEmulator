@@ -1,8 +1,10 @@
 #include "PEFile.h"
-#include <fstream>
-#include <iostream>
-#include <string>
 #include <algorithm>
+#include <bit>
+#include <cstring>
+#include <fstream>
+#include <limits>
+#include <type_traits>
 
 using win::IMAGE_DOS_HEADER;
 using win::IMAGE_OPTIONAL_HEADER;
