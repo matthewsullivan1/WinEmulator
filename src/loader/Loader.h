@@ -10,12 +10,18 @@
 #include "ApiSetResolver.h"
 
 namespace emu {
+
+    enum class LoadMode {
+        Full, 
+        MapOnly
+    };
+
     class Loader {
     public:
         explicit Loader(Process& process, ApiSetResolver& apisetresolver) : process_(process), apiSetResolver_(apisetresolver) {};
       
         std::optional<std::filesystem::path> findImagePath(const std::string& name);
-        LoaderStatus loadExecutable(std::filesystem::path path);
+        LoaderStatus loadExecutable(std::filesystem::path path, LoadMode mode = LoadMode::Full);
         LoaderStatus loadModule(const std::string& name, Module** moduleOut);
         LoaderStatus getExportContext(uint64_t hmodule, win::IMAGE_DATA_DIRECTORY* out);
 
@@ -26,15 +32,12 @@ namespace emu {
 
         PageProtection decodeProtection(uint32_t characteristics);
 
-        
-
-
     private:
         Process& process_;
         ApiSetResolver& apiSetResolver_;
     
         // loadExecutable, loadModule establish preconditions for these
-        LoaderStatus loadImage(const PEFile& pe, Module& module);
+        LoaderStatus loadImage(const PEFile& pe, Module& module, LoadMode mode);
         LoaderStatus mapImage(const PEFile& pe, Module& module);
         LoaderStatus relocateImage(const PEFile& pe, Module& module);
         LoaderStatus resolveImageImports(const PEFile&, Module& module);

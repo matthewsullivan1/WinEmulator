@@ -32,7 +32,7 @@ using win::DWORD;
 namespace emu {
 
 
-LoaderStatus Loader::loadImage(const PEFile& pe, Module& module) {
+LoaderStatus Loader::loadImage(const PEFile& pe, Module& module, LoadMode mode) {
 
 
 	std::cout
@@ -57,13 +57,16 @@ LoaderStatus Loader::loadImage(const PEFile& pe, Module& module) {
 		return status;
 	}
 
-	status = resolveImageImports(pe, module);
-	if (status != LoaderStatus::Success) {
-		std::cout
-			<< "[ERROR] Failed imports for " << module.name
-			<< " (status " << loaderStatusString(status) << ")\n";
-		return status;
+	if (mode == LoadMode::Full){
+		status = resolveImageImports(pe, module);
+		if (status != LoaderStatus::Success) {
+			std::cout
+				<< "[ERROR] Failed imports for " << module.name
+				<< " (status " << loaderStatusString(status) << ")\n";
+			return status;
+		}
 	}
+
 
 	status = setSectionProtections(pe, module);
 	if (status != LoaderStatus::Success) {
@@ -75,7 +78,9 @@ LoaderStatus Loader::loadImage(const PEFile& pe, Module& module) {
 
 
 	// Move to after protections are set
-	module.state = ModuleState::Loaded;
+    module.state = mode == LoadMode::MapOnly
+        ? ModuleState::Mapped
+        : ModuleState::Loaded;
 
 	std::cout
 		<< "[DONE] " << module.name
@@ -571,7 +576,7 @@ LoaderStatus Loader::resolveImageImports(const PEFile& pe, Module& currentModule
 	return LoaderStatus::Success;
 }
 
-LoaderStatus Loader::loadExecutable(std::filesystem::path path) {
+LoaderStatus Loader::loadExecutable(std::filesystem::path path, LoadMode mode) {
 
 	const auto imageOpt = PEFile::open(path);
 
@@ -590,7 +595,7 @@ LoaderStatus Loader::loadExecutable(std::filesystem::path path) {
 
 	process_.modules().setMainModule(exe);
 
-	return loadImage(*imageOpt, *exe);
+	return loadImage(*imageOpt, *exe, mode);
 }
 
 LoaderStatus Loader::loadModule(const std::string& name, Module** moduleOut) {
@@ -626,7 +631,7 @@ LoaderStatus Loader::loadModule(const std::string& name, Module** moduleOut) {
 	module->type = ImageType::DLL;
 	module->path = *pathOpt;
 
-	LoaderStatus status = loadImage(*peOpt, *module);
+	LoaderStatus status = loadImage(*peOpt, *module, LoadMode::Full);
 	if (status != LoaderStatus::Success) {
 		return status;
 	}
