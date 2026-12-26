@@ -14,6 +14,9 @@
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
+#include "imgui_memory_editor.h"
+
+#include "gui/MemoryView.h"
 
 
 void testApiSetResolver(const emu::ApiSetResolver& resolver) {
@@ -51,7 +54,33 @@ void testApiSetResolver(const emu::ApiSetResolver& resolver) {
     std::cout << "\nPassed " << passed << "/" << tests.size() << " tests\n";
 }
 
+
+/*
+
+ImGui::TableHeader()
+ImGui::TableHeadersRow()
+
+
+
+*/
+
 int main(int argc, char** argv) {
+
+    emu::Process process;
+    emu::ApiSetResolver apiSets;
+    emu::Loader loader(process, apiSets);
+
+    LoaderStatus status = loader.loadExecutable(
+        "guest/prog.exe",
+        emu::LoadMode::MapOnly
+    );
+
+    if (status != LoaderStatus::Success) {
+        std::cerr << loaderStatusString(status) << '\n';
+        return 1;
+    }
+
+    emu::Module* image = process.modules().mainModule();
 
 
 
@@ -89,6 +118,15 @@ int main(int argc, char** argv) {
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 150");
 
+
+    MemoryEditor memoryEditor; 
+    std::array<uint8_t, 4096> data;
+    memset(&data, 0x00, data.size());
+
+    gui::MemoryView memoryView(process.memory());
+
+    memoryView.goToAddress(image->baseAddress);
+
     // Main loop
     while (!glfwWindowShouldClose(window))
     {
@@ -102,6 +140,9 @@ int main(int argc, char** argv) {
         ImGui::ShowDemoWindow();
 
         // Render
+
+        memoryView.draw();
+
         ImGui::Render();
 
         int width, height;
