@@ -12,6 +12,7 @@ namespace emu {
 
     enum class ModuleState {
         Loading,
+        Mapped, 
         Loaded,
         Failed
     };
