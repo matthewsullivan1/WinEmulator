@@ -14,9 +14,9 @@
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
-#include "imgui_memory_editor.h"
 
 #include "gui/MemoryView.h"
+#include "gui/PeView.h"
 
 
 void testApiSetResolver(const emu::ApiSetResolver& resolver) {
@@ -113,19 +113,22 @@ int main(int argc, char** argv) {
     // Initialize ImGui
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     ImGui::StyleColorsDark();
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 150");
 
 
-    MemoryEditor memoryEditor; 
-    std::array<uint8_t, 4096> data;
-    memset(&data, 0x00, data.size());
-
     gui::MemoryView memoryView(process.memory());
-
+    gui::PeView peView(process.memory(), process.modules());
+    peView.setModule(image);
     memoryView.goToAddress(image->baseAddress);
+
+    bool showMemory = true;
+    bool showImageInfo = false;
+    bool showPeInfo = false;
+    bool showDemo = false;
 
     // Main loop
     while (!glfwWindowShouldClose(window))
@@ -136,12 +139,53 @@ int main(int argc, char** argv) {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
-        // Your GUI code
-        ImGui::ShowDemoWindow();
+        bool dockInspectors = false;
+        if (ImGui::BeginMainMenuBar()) {
+            if (ImGui::BeginMenu("View")) {
+                ImGui::MenuItem("Guest Memory", nullptr, &showMemory);
+                ImGui::MenuItem("PE View", nullptr, &showPeInfo);
+                ImGui::MenuItem("Image Info", nullptr, &showImageInfo);
+                ImGui::MenuItem("Dear ImGui Demo", nullptr, &showDemo);
+                ImGui::Separator();
+                dockInspectors = ImGui::MenuItem("Dock open inspectors", nullptr, false,
+                                                 showMemory || showPeInfo || showImageInfo);
+                ImGui::EndMenu();
+            }
+            ImGui::EndMainMenuBar();
+        }
 
-        // Render
+        // Keep the dockspace alive even when all panels are closed.
+        const ImGuiID dockspace = ImGui::DockSpaceOverViewport();
+        const ImGuiCond dockWhen = dockInspectors ? ImGuiCond_Always : ImGuiCond_FirstUseEver;
 
-        memoryView.draw();
+        if (showPeInfo) {
+            ImGui::SetNextWindowDockID(dockspace, dockWhen);
+            if (auto address = peView.draw(&showPeInfo)) {
+                memoryView.goToAddress(*address);
+                showMemory = true;
+                ImGui::SetNextWindowFocus();
+            }
+        }
+
+        if (showMemory) {
+            ImGui::SetNextWindowDockID(dockspace, dockWhen);
+            memoryView.draw(&showMemory);
+        }
+
+        if (showImageInfo) {
+            ImGui::SetNextWindowDockID(dockspace, dockWhen);
+            if (ImGui::Begin("Image Info", &showImageInfo)) {
+                ImGui::TextUnformatted(image->name.c_str());
+                ImGui::Separator();
+                ImGui::Text("Image base    0x%016llX", static_cast<unsigned long long>(image->baseAddress));
+                ImGui::Text("Entry point   0x%016llX", static_cast<unsigned long long>(image->entryPoint));
+                ImGui::Text("Image size    %zu bytes", image->sizeOfImage);
+            }
+            ImGui::End();
+        }
+
+        if (showDemo)
+            ImGui::ShowDemoWindow(&showDemo);
 
         ImGui::Render();
 
