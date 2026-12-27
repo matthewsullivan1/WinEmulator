@@ -49,6 +49,7 @@ add_library(emu_core STATIC
     src/memory/MemoryManager.cpp
     
     src/pe/PEFile.cpp
+    src/pe/MappedPe.cpp
 
     src/loader/ApiSetResolver.cpp
     src/loader/Loader.cpp
@@ -69,6 +70,7 @@ target_compile_features(emu_core PUBLIC cxx_std_23)
 add_executable(WinEmulator
     src/main.cpp
     src/gui/MemoryView.cpp
+    src/gui/PeView.cpp
 )
 
 target_include_directories(WinEmulator PRIVATE
