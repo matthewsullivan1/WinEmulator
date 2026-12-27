@@ -13,7 +13,7 @@ class MemoryView {
 public:
     explicit MemoryView(emu::MemoryManager& manager);
 
-    void draw();
+    void draw(bool* open = nullptr);
     void goToAddress(emu::ptr_t address);
 
 private:
