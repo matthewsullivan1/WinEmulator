@@ -3,6 +3,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <type_traits>
 
 #include "MemoryStructs.h"
 #include "GuestMemory.h"
@@ -62,6 +63,18 @@ namespace emu {
 			std::string& out,
 			size_t maxLen
 		) const;
+
+		template <typename T>
+		MemoryStatus readObject(ptr_t address, T& object) const {
+			static_assert(std::is_trivially_copyable_v<T>);
+			return read(address, &object, sizeof(T));
+		}
+
+		template <typename T>
+		MemoryStatus writeObject(ptr_t address, const T& object) {
+			static_assert(std::is_trivially_copyable_v<T>);
+			return write(address, &object, sizeof(T));
+		}
 
 	private:
 		const MemoryRegion* findRegion(ptr_t address) const;
