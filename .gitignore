@@ -11,3 +11,10 @@ packages.config
 
 .DS_Store
 .vscode/
+
+build/
+out/
+imgui.ini
+CMakeUserPresets.json
+
+docs/

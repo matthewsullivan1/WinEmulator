@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "common/Types.h"
 
@@ -11,6 +12,7 @@ namespace emu {
 
     enum class ModuleState {
         Loading,
+        Mapped, 
         Loaded,
         Failed
     };

@@ -3,7 +3,9 @@
 #include "LoaderConst.h"
 #include "windows/WinStructs.h"
 
-#include <iostream>
+#include <cstring>
+#include <span>
+#include <string_view>
 
 using win::IMAGE_SECTION_HEADER;
 using win::API_SET_NAMESPACE;

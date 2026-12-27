@@ -7,13 +7,14 @@ namespace emu {
 
 	class Thread {
 
-		explicit Thread(MemoryManager& memory) : memory_(memory) {};
+
 
 	public:
+		explicit Thread(MemoryManager& memory) : memory_(memory) {};
 		MemoryStatus initializeTeb();
 
 	private:
-		MemoryManager memory_;
+		MemoryManager& memory_;
 		emu::ptr_t tebAddress_ = 0;
 
 

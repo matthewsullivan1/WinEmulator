@@ -6,6 +6,7 @@
 #include <string>
 #include <filesystem>
 #include <expected>
+#include <optional>
 
 #include "PeConst.h"
 #include "windows/PeStructs.h"

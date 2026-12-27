@@ -2,6 +2,7 @@
 
 #include "Process.h"
 #include "windows/WinStructs.h"
+#include <utf8.h>
 #include <iostream>
 
 using win::TEB;
@@ -10,8 +11,6 @@ using win::PEB_LDR_DATA;
 using win::LDR_DATA_TABLE_ENTRY;
 using win::LIST_ENTRY;
 using win::UNICODE_STRING;
-
-
 
 namespace emu {
 
@@ -64,17 +63,17 @@ namespace emu {
 			entry.EntryPoint = module->entryPoint;
 			entry.SizeOfImage = module->sizeOfImage;
 
-			std::wstring modulePath = module->path.wstring();
-			std::wstring moduleName(module->name.begin(), module->name.end());
+			std::u16string modulePath = module->path.u16string();
+			std::u16string moduleName = module->path.filename().u16string();
 
 			UNICODE_STRING FullDllName;
 			UNICODE_STRING BaseDllName;
 
-			FullDllName.Length = static_cast<uint16_t>(sizeof(wchar_t) * modulePath.size());
-			BaseDllName.Length = static_cast<uint16_t>(sizeof(wchar_t) * moduleName.size());
+			FullDllName.Length = static_cast<uint16_t>(sizeof(win::WCHAR) * modulePath.size());
+			BaseDllName.Length = static_cast<uint16_t>(sizeof(win::WCHAR) * moduleName.size());
 
-			FullDllName.MaximumLength = static_cast<uint16_t>(sizeof(wchar_t) * (modulePath.size() + 1));
-			BaseDllName.MaximumLength = static_cast<uint16_t>(sizeof(wchar_t) * (moduleName.size() + 1));
+			FullDllName.MaximumLength = static_cast<uint16_t>(sizeof(win::WCHAR) * (modulePath.size() + 1));
+			BaseDllName.MaximumLength = static_cast<uint16_t>(sizeof(win::WCHAR) * (moduleName.size() + 1));
 
 			uint64_t pathBuf, nameBuf;
 
@@ -99,7 +98,9 @@ namespace emu {
 			status = memoryManager_.write(entryAddress, &entry, sizeof(entry));
 			if (status != MemoryStatus::Success) { return status; }
 
-			printf("FullDllName:\t%ls\nBaseDllName:\t%ls\nVirtualAddress:\t%llu\n\n", modulePath.c_str(), moduleName.c_str(), entryAddress);
+			std::cout << "FullDllName:\t" << utf8::utf16to8(modulePath)
+			          << "\nBaseDllName:\t" << utf8::utf16to8(moduleName)
+			          << "\nVirtualAddress:\t" << entryAddress << "\n\n";
 
 		}
 
