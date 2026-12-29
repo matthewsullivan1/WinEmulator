@@ -37,6 +37,7 @@ namespace emu {
         ptr_t baseAddress = 0;
         ptr_t entryPoint = 0;
         size_t sizeOfImage = 0;
+        ptr_t ldrEntryAddress = 0;
 
         ImageType type = ImageType::DLL;
         ModuleState state = ModuleState::Loading;

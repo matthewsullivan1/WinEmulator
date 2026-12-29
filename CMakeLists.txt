@@ -58,7 +58,7 @@ add_library(emu_core STATIC
     src/runtime/Thread.cpp
     src/runtime/ModuleManager.cpp
     src/runtime/RuntimeBootstrap.cpp
-)
+ "src/runtime/CpuContext.h")
 
 target_include_directories(emu_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -67,11 +67,22 @@ target_include_directories(emu_core PUBLIC
 
 target_compile_features(emu_core PUBLIC cxx_std_23)
 
+if(MSVC)
+    # UTFCPP uses __cplusplus to select its std::u16string overloads.
+    target_compile_options(emu_core PRIVATE /Zc:__cplusplus)
+endif()
+
 add_executable(WinEmulator
     src/main.cpp
     src/gui/MemoryView.cpp
     src/gui/PeView.cpp
 )
+
+if(CMAKE_GENERATOR MATCHES "Visual Studio")
+    set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT WinEmulator)
+    # Guest image paths are relative to the repository root.
+    set_property(TARGET WinEmulator PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 
 target_include_directories(WinEmulator PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui_club/imgui_memory_editor

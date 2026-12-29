@@ -5,6 +5,8 @@
 
 #include "loader/ApiSetResolver.h"
 #include "loader/Loader.h"
+#include "runtime/Process.h"
+#include "memory/MemoryConst.h"
 
 #include <array>
 #include <string_view>
@@ -69,14 +71,32 @@ int main(int argc, char** argv) {
     emu::Process process;
     emu::ApiSetResolver apiSets;
     emu::Loader loader(process, apiSets);
+    const std::filesystem::path api = "guest/windows/system32/apisetschema.dll";
+
+    if (!apiSets.initialize(api)) {
+        std::cerr << "API set resolution failed\n";
+        return 1;
+    }
 
     LoaderStatus status = loader.loadExecutable(
         "guest/prog.exe",
-        emu::LoadMode::MapOnly
+        emu::LoadMode::Full
     );
 
     if (status != LoaderStatus::Success) {
         std::cerr << loaderStatusString(status) << '\n';
+        return 1;
+    }
+
+    emu::MemoryStatus memstatus = process.initializePeb();
+    if (memstatus != emu::MemoryStatus::Success) {
+        std::cerr << "PEB init failed \n";
+        return 1;
+    }
+
+    memstatus = process.linkModulesList();
+    if (memstatus != emu::MemoryStatus::Success) {
+        std::cerr << "Module list linking failed\n";
         return 1;
     }
 
@@ -113,8 +133,15 @@ int main(int argc, char** argv) {
     // Initialize ImGui
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+
+    ImGuiIO& io = ImGui::GetIO();
+
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     ImGui::StyleColorsDark();
+
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.FontSizeBase = 18.0f;
+    style.ScaleAllSizes(1.25f);
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 150");
@@ -147,8 +174,7 @@ int main(int argc, char** argv) {
                 ImGui::MenuItem("Image Info", nullptr, &showImageInfo);
                 ImGui::MenuItem("Dear ImGui Demo", nullptr, &showDemo);
                 ImGui::Separator();
-                dockInspectors = ImGui::MenuItem("Dock open inspectors", nullptr, false,
-                                                 showMemory || showPeInfo || showImageInfo);
+                dockInspectors = ImGui::MenuItem("Dock open inspectors", nullptr, false, showMemory || showPeInfo || showImageInfo);
                 ImGui::EndMenu();
             }
             ImGui::EndMainMenuBar();
