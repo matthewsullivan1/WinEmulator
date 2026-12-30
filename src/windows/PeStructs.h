@@ -1,7 +1,6 @@
 // Explicit PE32 structures
 #pragma once
 
-#include <cstdint>
 #include <cstddef>
 
 #include "windows/WinTypes.h"

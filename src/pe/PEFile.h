@@ -1,12 +1,12 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
-#include <vector>
-#include <span>
-#include <string>
-#include <filesystem>
 #include <expected>
+#include <filesystem>
 #include <optional>
+#include <span>
+#include <vector>
 
 #include "PeConst.h"
 #include "windows/PeStructs.h"

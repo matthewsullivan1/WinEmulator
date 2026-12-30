@@ -1,4 +1,14 @@
 #include "MemoryManager.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+
+#include "MemoryConst.h"
+#include "MemoryTypes.h"
+#include "common/Types.h"
+
 namespace emu {
     MemoryStatus MemoryManager::reserve(ptr_t preferredAddress, size_t size, RegionType type, PageProtection protection, uint64_t* baseOut) {
 

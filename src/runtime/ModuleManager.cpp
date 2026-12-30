@@ -1,7 +1,11 @@
 #include "ModuleManager.h"
+
 #include <algorithm>
 #include <cctype>
 #include <string>
+
+#include "Module.h"
+#include "common/Types.h"
 
 namespace emu {
 

@@ -1,9 +1,12 @@
 #pragma once
 
-#include "memory/MemoryManager.h"
-#include "common/Types.h"
-#include "windows/WinTypes.h"
+#include <cstddef>
+#include <cstdint>
+
 #include "CpuContext.h"
+#include "common/Types.h"
+#include "memory/MemoryManager.h"
+#include "memory/MemoryTypes.h"
 
 namespace emu {
 
@@ -12,19 +15,36 @@ namespace emu {
 
 
 	public:
-		explicit Thread(MemoryManager& memory) : memory_(memory) {};
-		MemoryStatus initializeTeb();
+		explicit Thread(MemoryManager& manager) : manager_(manager) {}
+		~Thread();
+
+		MemoryStatus initializeStack(size_t reserveSize, size_t commitSize);
+
+		MemoryStatus initializeTeb(ptr_t pebAddress, uint32_t processId, uint32_t threadId);
+
+		MemoryStatus initializeContext(ptr_t entryPoint, ptr_t returnAddress);
+
+		CpuContext& context() { return context_; }
+		const CpuContext& context() const { return context_; }
+
+		ptr_t tebAddress() { return tebAddress_; }
+		ptr_t stackLimit() { return stackLimit_; }
+		ptr_t stackBase() const { return stackBase_; }
+		ptr_t stackReservationBase() const { return stackReservationBase_; }
+		std::uint32_t threadId() const { return threadId_; }
+
+		Thread(const Thread&) = delete;
+		Thread& operator=(const Thread&) = delete;
 
 	private:
-		MemoryManager& memory_;
+		MemoryManager& manager_;
 
 		emu::ptr_t tebAddress_ = 0;
 
-		ptr_t stackBase_ = 0;
-		ptr_t stackLimit_ = 0;
-		ptr_t stackReservation_ = 0;
-
-        win::DWORD lastError_ = 0;
+		// Default reservation and limit is from main executable
+		ptr_t stackBase_ = 0; // High end of stack, exclusive
+		ptr_t stackLimit_ = 0; // Low boundary of committed stack space
+		ptr_t stackReservationBase_ = 0; // lowest address belonging to the entire reservation
 
         CpuContext context_{};
 
@@ -33,7 +53,4 @@ namespace emu {
 
 
 	};
-
-
-
 }

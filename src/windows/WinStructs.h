@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
+
 #include "NtStructs.h"
+#include "windows/WinTypes.h"
 
 namespace win {
 

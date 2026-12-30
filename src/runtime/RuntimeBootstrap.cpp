@@ -1,9 +1,24 @@
 #include "RuntimeBootstrap.h"
 
+#include <filesystem>
+
+#include "Process.h"
+#include "loader/Loader.h"
+
 namespace emu {
 
+    RuntimeBootstrap::RuntimeBootstrap(Process& process, Loader& loader) : process_(process), loader_(loader) {
 
-	void RuntimeBootstrap::initialize() {
+
+
+
+
+
+    }
+
+
+	void RuntimeBootstrap::initialize(std::filesystem::path& executable) {
+
         // Load executable and dependencies
 
         // Initialize process environment

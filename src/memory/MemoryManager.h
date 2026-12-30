@@ -1,12 +1,14 @@
 // MemoryManager.h
 #pragma once
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
 #include <type_traits>
 
-#include "MemoryStructs.h"
 #include "GuestMemory.h"
+#include "MemoryTypes.h"
 #include "common/Types.h"
 
 namespace emu {

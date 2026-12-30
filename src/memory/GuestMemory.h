@@ -1,8 +1,10 @@
 // GuestMemory.h
 #pragma once
+#include <cstddef>
 #include <unordered_map>
 
-#include "MemoryStructs.h"
+#include "MemoryTypes.h"
+#include "common/Types.h"
 
 namespace emu {
 	class GuestMemory {

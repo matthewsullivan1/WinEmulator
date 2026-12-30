@@ -58,7 +58,14 @@ add_library(emu_core STATIC
     src/runtime/Thread.cpp
     src/runtime/ModuleManager.cpp
     src/runtime/RuntimeBootstrap.cpp
- "src/runtime/CpuContext.h")
+
+    src/loader/LoaderTypes.h
+    src/memory/MemoryConst.h
+    src/memory/MemoryTypes.h
+    src/memory/MemoryUtils.h
+    src/runtime/CpuContext.h
+    src/runtime/ThreadTypes.h
+)
 
 target_include_directories(emu_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src

@@ -1,11 +1,18 @@
 #include "ApiSetResolver.h"
-#include "pe/PEFile.h"
-#include "LoaderConst.h"
-#include "windows/WinStructs.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+
+#include "pe/PEFile.h"
+#include "windows/PeStructs.h"
+#include "windows/WinStructs.h"
+#include "windows/WinTypes.h"
 
 using win::IMAGE_SECTION_HEADER;
 using win::API_SET_NAMESPACE;

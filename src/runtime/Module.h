@@ -38,6 +38,8 @@ namespace emu {
         ptr_t entryPoint = 0;
         size_t sizeOfImage = 0;
         ptr_t ldrEntryAddress = 0;
+        uint32_t stackReserveSize = 0;
+        uint32_t stackCommitSize = 0;
 
         ImageType type = ImageType::DLL;
         ModuleState state = ModuleState::Loading;

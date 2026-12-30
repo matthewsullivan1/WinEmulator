@@ -1,10 +1,22 @@
 #include "PEFile.h"
+
 #include <algorithm>
 #include <bit>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <expected>
+#include <filesystem>
 #include <fstream>
+#include <ios>
 #include <limits>
+#include <optional>
+#include <span>
 #include <type_traits>
+
+#include "PeConst.h"
+#include "windows/PeStructs.h"
+#include "windows/WinTypes.h"
 
 using win::IMAGE_DOS_HEADER;
 using win::IMAGE_OPTIONAL_HEADER;

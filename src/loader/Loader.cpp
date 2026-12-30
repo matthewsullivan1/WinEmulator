@@ -3,8 +3,21 @@
 #include "Loader.h"
 
 #include <algorithm>
-#include <iostream>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <iostream>
+#include <optional>
+#include <string>
+
+#include "LoaderTypes.h"
+#include "common/Types.h"
+#include "memory/MemoryConst.h"
+#include "memory/MemoryTypes.h"
+#include "pe/PEFile.h"
+#include "runtime/Module.h"
+#include "windows/PeStructs.h"
+#include "windows/WinTypes.h"
 
 using win::IMAGE_DOS_HEADER;
 using win::IMAGE_NT_HEADERS;
@@ -219,7 +232,10 @@ LoaderStatus Loader::mapImage(const PEFile& pe, Module& module) {
 		? 0
 		: imageBase + nt.OptionalHeader.AddressOfEntryPoint;
 
-	module.sizeOfImage = pe.ntHeaders().OptionalHeader.SizeOfImage;
+	// Note: stack fields only relevant for the main image? 
+	module.sizeOfImage = nt.OptionalHeader.SizeOfImage;
+	module.stackCommitSize = nt.OptionalHeader.SizeOfStackCommit;
+	module.stackReserveSize = nt.OptionalHeader.SizeOfStackReserve;
 
 	return LoaderStatus::Success;
 }

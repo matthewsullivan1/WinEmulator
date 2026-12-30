@@ -1,7 +1,14 @@
 // GuestMemory.cpp 
 #include "GuestMemory.h"
+
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+
+#include "MemoryConst.h"
+#include "MemoryTypes.h"
+#include "common/Types.h"
 
 namespace emu {
 

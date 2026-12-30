@@ -1,9 +1,23 @@
 // Process.cpp
 
 #include "Process.h"
-#include "windows/WinStructs.h"
-#include <utf8.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <iostream>
+#include <memory>
+#include <string>
+#include <utf8.h>
+
+#include "Module.h"
+#include "Thread.h"
+#include "ThreadTypes.h"
+#include "common/Types.h"
+#include "memory/MemoryTypes.h"
+#include "windows/NtStructs.h"
+#include "windows/WinStructs.h"
+#include "windows/WinTypes.h"
 
 using win::TEB;
 using win::PEB;
@@ -288,5 +302,36 @@ namespace emu {
 		std::cout << std::dec;
 
 		return MemoryStatus::Success;
+	}
+
+
+	std::expected<Thread*, ThreadError> Process::createThread(const ThreadCreateInfo& info) {
+
+		if (pebAddress_ == 0) {
+			return std::unexpected(ThreadError{
+				.status = ThreadStatus::InvalidProcessState
+				});
+		}
+
+		Module* mainImage = moduleManager_.mainModule();
+
+		if (!mainImage) {
+			return std::unexpected(ThreadError{
+				.status = ThreadStatus::InvalidImage
+				});
+		}
+
+		auto thread = std::make_unique<Thread>(memoryManager_);
+		
+		MemoryStatus status = thread->initializeStack(mainImage->stackReserveSize, mainImage->stackCommitSize);
+
+		if (status != MemoryStatus::Success) {
+			return std::unexpected(ThreadError{
+				.status = ThreadStatus::StackInitializationFailed,
+				.memoryStatus = status
+				});
+		}
+
+
 	}
 }

@@ -1,14 +1,19 @@
 #include "PeView.h"
 
-#include "imgui.h"
-#include "memory/MemoryManager.h"
-#include "pe/MappedPe.h"
-#include "runtime/ModuleManager.h"
-
 #include <cstddef>
 #include <cstdio>
 #include <iterator>
+#include <optional>
 #include <type_traits>
+
+#include "common/Types.h"
+#include "imgui.h"
+#include "memory/MemoryManager.h"
+#include "memory/MemoryTypes.h"
+#include "pe/MappedPe.h"
+#include "runtime/Module.h"
+#include "runtime/ModuleManager.h"
+#include "windows/PeStructs.h"
 
 namespace gui {
 namespace {

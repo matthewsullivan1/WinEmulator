@@ -1,5 +1,13 @@
 #include "MemoryView.h"
 
+#include <cstdint>
+
+#include "common/Types.h"
+#include "imgui.h"
+#include "memory/MemoryConst.h"
+#include "memory/MemoryManager.h"
+#include "memory/MemoryTypes.h"
+
 namespace gui {
 
 MemoryView::MemoryView(emu::MemoryManager& manager) : manager_(manager) {

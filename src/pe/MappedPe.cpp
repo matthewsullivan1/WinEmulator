@@ -1,7 +1,14 @@
 #include "MappedPe.h"
 
+#include <cstddef>
+#include <expected>
+
+#include "memory/MemoryConst.h"
 #include "memory/MemoryManager.h"
+#include "memory/MemoryTypes.h"
 #include "runtime/Module.h"
+#include "windows/PeStructs.h"
+#include "windows/WinTypes.h"
 
 namespace emu {
 

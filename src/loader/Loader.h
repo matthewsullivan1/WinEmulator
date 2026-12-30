@@ -1,13 +1,20 @@
 // Loader.h
 #pragma once
 
-#include "runtime/Process.h"
-#include "LoaderConst.h"
-#include "common/Types.h"
-#include "pe/PEFile.h"
-#include "windows/WinTypes.h"
-#include "runtime/ModuleManager.h"
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+
 #include "ApiSetResolver.h"
+#include "LoaderTypes.h"
+#include "memory/MemoryTypes.h"
+#include "pe/PEFile.h"
+#include "runtime/Module.h"
+#include "runtime/Process.h"
+#include "windows/PeStructs.h"
+#include "windows/WinTypes.h"
 
 namespace emu {
 
