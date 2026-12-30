@@ -65,7 +65,12 @@ add_library(emu_core STATIC
     src/memory/MemoryUtils.h
     src/runtime/CpuContext.h
     src/runtime/ThreadTypes.h
-)
+    "src/environment/GuestEnvironment.h"
+    "src/environment/GuestEnvironment.cpp"
+    "src/environment/GuestFileSystem.h"
+    "src/environment/GuestFileSystem.cpp"
+    "src/environment/FileSystemTypes.h"
+ "src/runtime/RuntimeTypes.h")
 
 target_include_directories(emu_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
