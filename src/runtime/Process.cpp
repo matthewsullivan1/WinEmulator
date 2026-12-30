@@ -313,17 +313,9 @@ namespace emu {
 				});
 		}
 
-		Module* mainImage = moduleManager_.mainModule();
-
-		if (!mainImage) {
-			return std::unexpected(ThreadError{
-				.status = ThreadStatus::InvalidImage
-				});
-		}
-
 		auto thread = std::make_unique<Thread>(memoryManager_);
 		
-		MemoryStatus status = thread->initializeStack(mainImage->stackReserveSize, mainImage->stackCommitSize);
+		MemoryStatus status = thread->initializeStack(info.stackReserveSize, info.stackCommitSize);
 
 		if (status != MemoryStatus::Success) {
 			return std::unexpected(ThreadError{
@@ -332,6 +324,35 @@ namespace emu {
 				});
 		}
 
+		const uint32_t threadId = nextThread_++;
+
+		status = thread->initializeTeb(pebAddress(), processId(), threadId);
+
+		if (status != MemoryStatus::Success) {
+			return std::unexpected(ThreadError{
+				.status = ThreadStatus::TebInitializationFailed,
+				.memoryStatus = status
+				});
+		}
+
+		status = thread->initializeContext(info.entryPoint, info.returnAddress);
+
+		if (status != MemoryStatus::Success) {
+			return std::unexpected(ThreadError{
+				.status = ThreadStatus::ContextInitializationFailed,
+				.memoryStatus = status
+				});
+		}
+
+		Thread* result = thread.get();
+		
+		threads_.push_back(std::move(thread));
+
+		if (primaryThread_ == nullptr) {
+			primaryThread_ = result;
+		}
+
+		return result;
 
 	}
 }

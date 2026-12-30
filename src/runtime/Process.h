@@ -17,7 +17,7 @@ namespace emu {
 
 	class Process {
 	public:
-		Process() : memoryManager_(memory_) {}
+		explicit Process(std::uint32_t processId) : memoryManager_(memory_), processId_(processId) {}
 
 		MemoryManager& memory() {
 			return memoryManager_;
@@ -40,6 +40,9 @@ namespace emu {
 		Thread* primaryThread();
 		const Thread* primaryThread() const;
 
+		// Stubbed for now
+		const uint32_t processId() const { return processId_; }
+
 	private:
 		GuestMemory memory_;
 		MemoryManager memoryManager_;
@@ -49,5 +52,8 @@ namespace emu {
 		Thread* primaryThread_ = nullptr; 
 
 		ptr_t pebAddress_ = 0;
+
+		std::uint32_t processId_;
+		std::uint32_t nextThread_ = 0;
 	};
 }
