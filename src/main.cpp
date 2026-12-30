@@ -61,19 +61,9 @@ void testApiSetResolver(const emu::ApiSetResolver& resolver) {
     std::cout << "\nPassed " << passed << "/" << tests.size() << " tests\n";
 }
 
-
-/*
-
-ImGui::TableHeader()
-ImGui::TableHeadersRow()
-
-
-
-*/
-
 int main(int argc, char** argv) {
 
-    emu::Process process;
+    emu::Process process(1000);
     emu::ApiSetResolver apiSets;
     emu::Loader loader(process, apiSets);
     const std::filesystem::path api = "guest/windows/system32/apisetschema.dll";
