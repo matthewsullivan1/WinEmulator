@@ -9,6 +9,15 @@
 
 namespace emu {
 
+    enum class ThreadState {
+        Created,
+        Ready,
+        Running,
+        Suspended,
+        Waiting,
+        Terminated
+    };
+
     enum class ThreadStatus {
         InvalidProcessState,
         InvalidImage,
@@ -23,8 +32,6 @@ namespace emu {
 
         size_t stackReserveSize;
         size_t stackCommitSize;
-
-        uint32_t threadId;
     };
 
     struct ThreadError {
