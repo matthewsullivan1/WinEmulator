@@ -9,6 +9,7 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <utf8.h>
 
 #include "LoaderTypes.h"
 #include "common/Types.h"
@@ -432,7 +433,7 @@ LoaderStatus Loader::resolveImageImports(const PEFile& pe, Module& currentModule
 		// API set contracts : resolve host DLL, update import name
 		if (importName.starts_with("ext-ms-") || importName.starts_with("api-ms-")) {
 
-			auto host = apiSetResolver_.resolve(importName, currentModule.name);
+			auto host = environment_.apiSets().resolve(importName, currentModule.name);
 
 			if (!host) {
 				return LoaderStatus::ApiSetResolutionFailed;
@@ -592,22 +593,32 @@ LoaderStatus Loader::resolveImageImports(const PEFile& pe, Module& currentModule
 	return LoaderStatus::Success;
 }
 
-LoaderStatus Loader::loadExecutable(std::filesystem::path path, LoadMode mode) {
+LoaderStatus Loader::loadExecutable(std::u16string_view guestPath, LoadMode mode) {
 
-	const auto imageOpt = PEFile::open(path);
+	auto path = environment_.filesystem().resolvePath(guestPath);
+
+	if (!path) {
+		return LoaderStatus::FailedToLocateImage;
+	}
+
+	const auto imageOpt = PEFile::open(path->hostPath);
 
 	if (!imageOpt) {
 		return LoaderStatus::InvalidImage;
 	}
 
+	auto filename = guestPath.substr(
+		guestPath.find_last_of(u'\\') + 1
+	);
 
-	Module* exe = process_.modules().addModule(path.filename().string());
+	Module* exe = process_.modules().addModule(utf8::utf16to8(std::u16string(filename)));
+
 	if (exe == nullptr) {
 		return LoaderStatus::InvalidImageContext;
 	}
 
 	exe->type = ImageType::Executable;
-	exe->path = path;
+	exe->path = std::move(*path);
 
 	process_.modules().setMainModule(exe);
 
@@ -627,7 +638,7 @@ LoaderStatus Loader::loadModule(const std::string& name, Module** moduleOut) {
 		return LoaderStatus::Success;
 	}
 
-	const auto pathOpt = findImagePath(name);
+	auto pathOpt = findImagePath(name);
 	if (!pathOpt) {
 		std::cout
 			<< "[ERROR] Failed to locate module\n"
@@ -636,7 +647,7 @@ LoaderStatus Loader::loadModule(const std::string& name, Module** moduleOut) {
 		return LoaderStatus::FailedToLocateImage;
 	}
 
-	auto peOpt = PEFile::open(*pathOpt);
+	auto peOpt = PEFile::open(pathOpt->hostPath);
 	if (!peOpt) {
 		std::cout << "[ERROR] Failed to open module: " << name << '\n';
 		return LoaderStatus::InvalidImage;
@@ -645,7 +656,7 @@ LoaderStatus Loader::loadModule(const std::string& name, Module** moduleOut) {
 	// Setup new module to be loaded
 	module = process_.modules().addModule(name);
 	module->type = ImageType::DLL;
-	module->path = *pathOpt;
+	module->path = std::move(*pathOpt);
 
 	LoaderStatus status = loadImage(*peOpt, *module, LoadMode::Full);
 	if (status != LoaderStatus::Success) {
@@ -658,17 +669,29 @@ LoaderStatus Loader::loadModule(const std::string& name, Module** moduleOut) {
 	return LoaderStatus::Success;
 }
 
-std::optional<std::filesystem::path> Loader::findImagePath(const std::string& name) {
+std::expected<ResolvedPath, FileSystemError> Loader::findImagePath(const std::string& name) {
 
-	static const std::filesystem::path systemDirectory = "guest/windows/system32";
-
-	std::filesystem::path candidate = systemDirectory / name;
-
-	if (std::filesystem::is_regular_file(candidate)) {
-		return candidate;
+	if (name.empty() || name.find_first_of("/\\") != std::string::npos || !utf8::is_valid(name.begin(), name.end())) {
+		return std::unexpected(FileSystemError::InvalidPath);
 	}
 
-	return std::nullopt;
+	std::u16string guestPath = environment_.systemDirectory() + u"\\" + utf8::utf8to16(name);
+
+	auto resolved = environment_.filesystem().resolvePath(guestPath);
+
+	if (!resolved) {
+		return std::unexpected(resolved.error());
+	}
+
+	std::error_code ec;
+
+	if (!std::filesystem::is_regular_file(resolved->hostPath, ec)) {
+		return std::unexpected(
+			ec ? FileSystemError::Other
+			: FileSystemError::FileNotFound);
+	}
+
+	return resolved;
 
 }
 
@@ -939,7 +962,7 @@ LoaderStatus Loader::resolveForwarder(const std::string& forwarder, ptr_t parent
 	// Handle API-set contracts too
 	if (moduleName.starts_with("api-ms-") || moduleName.starts_with("ext-ms-")) {
 
-		auto host = apiSetResolver_.resolve(moduleName, parentModule->name);
+		auto host = environment_.apiSets().resolve(moduleName, parentModule->name);
 
 		if (!host) {
 			return LoaderStatus::ApiSetResolutionFailed;

@@ -4,8 +4,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <optional>
+#include <expected>
 #include <string>
+#include <string_view>
 
 #include "ApiSetResolver.h"
 #include "LoaderTypes.h"
@@ -15,6 +16,8 @@
 #include "runtime/Process.h"
 #include "windows/PeStructs.h"
 #include "windows/WinTypes.h"
+#include "environment/GuestEnvironment.h"
+#include "environment/FileSystemTypes.h"
 
 namespace emu {
 
@@ -25,10 +28,10 @@ namespace emu {
 
     class Loader {
     public:
-        explicit Loader(Process& process, ApiSetResolver& apisetresolver) : process_(process), apiSetResolver_(apisetresolver) {};
+        explicit Loader(Process& process, const GuestEnvironment& environment) : process_(process), environment_(environment) {};
       
-        std::optional<std::filesystem::path> findImagePath(const std::string& name);
-        LoaderStatus loadExecutable(std::filesystem::path path, LoadMode mode = LoadMode::Full);
+        std::expected<ResolvedPath, FileSystemError> findImagePath(const std::string& name);
+        LoaderStatus loadExecutable(std::u16string_view guestPath, LoadMode mode = LoadMode::Full);
         LoaderStatus loadModule(const std::string& name, Module** moduleOut);
         LoaderStatus getExportContext(uint64_t hmodule, win::IMAGE_DATA_DIRECTORY* out);
 
@@ -41,7 +44,7 @@ namespace emu {
 
     private:
         Process& process_;
-        ApiSetResolver& apiSetResolver_;
+        const GuestEnvironment& environment_;
     
         // loadExecutable, loadModule establish preconditions for these
         LoaderStatus loadImage(const PEFile& pe, Module& module, LoadMode mode);
