@@ -49,6 +49,8 @@ namespace emu {
         CpuContext context_{};
 
 		std::uint32_t threadId_ = 0;
+		ThreadState state_ = ThreadState::Created;
+		uint32_t exitCode_ = 0;
 
 
 
