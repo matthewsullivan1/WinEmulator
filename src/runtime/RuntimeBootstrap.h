@@ -9,10 +9,11 @@ namespace emu {
 
 
 	class RuntimeBootstrap {
+	
 
 	public:
 
-		RuntimeBootstrap(Process& process, Loader& loader);
+		RuntimeBootstrap(Process& process, Loader& loader) : process_(process), loader_(loader);
 
 		void initialize(std::filesystem::path& executable);
 
