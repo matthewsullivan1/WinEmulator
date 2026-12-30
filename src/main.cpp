@@ -16,6 +16,7 @@
 #include "memory/MemoryTypes.h"
 #include "runtime/Module.h"
 #include "runtime/Process.h"
+#include "runtime/RuntimeBootstrap.h"
 
 #include <GLFW/glfw3.h>
 #include "imgui.h"
@@ -63,38 +64,24 @@ void testApiSetResolver(const emu::ApiSetResolver& resolver) {
 
 int main(int argc, char** argv) {
 
+    emu::GuestEnvironment environment;
+
+    if (!environment.initialize("guest")) {
+        std::cerr << "Guest environment initialization failed\n";
+        return 1;
+    }
+
     emu::Process process(1000);
-    emu::ApiSetResolver apiSets;
-    emu::Loader loader(process, apiSets);
-    const std::filesystem::path api = "guest/windows/system32/apisetschema.dll";
+    emu::Loader loader(process, environment);
+    emu::RuntimeBootstrap runtime(process, loader);
 
-    if (!apiSets.initialize(api)) {
-        std::cerr << "API set resolution failed\n";
+    auto result = runtime.initialize(uR"(C:\prog.exe)");
+
+    if (!result) {
+        std::cerr << "Runtime initialization failed\n";
         return 1;
     }
-
-    LoaderStatus status = loader.loadExecutable(
-        "guest/prog.exe",
-        emu::LoadMode::Full
-    );
-
-    if (status != LoaderStatus::Success) {
-        std::cerr << loaderStatusString(status) << '\n';
-        return 1;
-    }
-
-    emu::MemoryStatus memstatus = process.initializePeb();
-    if (memstatus != emu::MemoryStatus::Success) {
-        std::cerr << "PEB init failed \n";
-        return 1;
-    }
-
-    memstatus = process.linkModulesList();
-    if (memstatus != emu::MemoryStatus::Success) {
-        std::cerr << "Module list linking failed\n";
-        return 1;
-    }
-
+   
     emu::Module* image = process.modules().mainModule();
 
 
