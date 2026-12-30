@@ -77,8 +77,8 @@ namespace emu {
 			entry.EntryPoint = module->entryPoint;
 			entry.SizeOfImage = module->sizeOfImage;
 
-			std::u16string modulePath = module->path.u16string();
-			std::u16string moduleName = module->path.filename().u16string();
+			const std::u16string& modulePath = module->path.guestPath;
+			std::u16string moduleName = modulePath.substr(modulePath.find_last_of(u'\\') + 1);
 
 			UNICODE_STRING FullDllName;
 			UNICODE_STRING BaseDllName;

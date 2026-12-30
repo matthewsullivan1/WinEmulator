@@ -2,11 +2,11 @@
 
 #include <cstdint>
 #include <cstddef>
-#include <filesystem>
 #include <string>
 #include <vector>
 
 #include "common/Types.h"
+#include "environment/FileSystemTypes.h"
 
 namespace emu {
 
@@ -32,7 +32,7 @@ namespace emu {
     // Eventually need to add reference counts here
     struct Module {
         std::string name;
-        std::filesystem::path path;
+        ResolvedPath path;
 
         ptr_t baseAddress = 0;
         ptr_t entryPoint = 0;

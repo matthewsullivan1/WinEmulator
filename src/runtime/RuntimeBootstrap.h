@@ -1,9 +1,11 @@
 #pragma once
 
 #include <filesystem>
+#include <expected>
 
 #include "Process.h"
 #include "loader/Loader.h"
+#include "RuntimeTypes.h"
 
 namespace emu {
 
@@ -13,9 +15,9 @@ namespace emu {
 
 	public:
 
-		RuntimeBootstrap(Process& process, Loader& loader) : process_(process), loader_(loader);
+		RuntimeBootstrap(Process& process, Loader& loader);
 
-		void initialize(std::filesystem::path& executable);
+		std::expected<void, BootstrapError> initialize(std::u16string_view executablePath);
 
 
 	private:

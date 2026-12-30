@@ -7,6 +7,7 @@
 #include "common/Types.h"
 #include "memory/MemoryManager.h"
 #include "memory/MemoryTypes.h"
+#include "ThreadTypes.h"
 
 namespace emu {
 

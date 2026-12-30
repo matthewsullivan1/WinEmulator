@@ -4,40 +4,63 @@
 
 #include "Process.h"
 #include "loader/Loader.h"
+#include "RuntimeTypes.h"
+#include "loader/LoaderTypes.h"
+#include "Module.h"
+#include "Thread.h"
+#include "ThreadTypes.h"
+#include "memory/MemoryTypes.h"
 
 namespace emu {
 
-    RuntimeBootstrap::RuntimeBootstrap(Process& process, Loader& loader) : process_(process), loader_(loader) {
+    RuntimeBootstrap::RuntimeBootstrap(Process& process, Loader& loader) : process_(process), loader_(loader) { }
 
 
-
-
-
-
-    }
-
-
-	void RuntimeBootstrap::initialize(std::filesystem::path& executable) {
+    std::expected<void, BootstrapError> RuntimeBootstrap::initialize(std::u16string_view executablePath){
+        
 
         // Load executable and dependencies
+        LoaderStatus loadStatus = loader_.loadExecutable(executablePath, emu::LoadMode::Full);
 
+        if (loadStatus != LoaderStatus::Success) {
+            return std::unexpected(BootstrapError::LoadExecutableFailed);
+        }
 
+        Module* image = process_.modules().mainModule();
 
-        // Initialize process environment
+        if (!image) {
+            return std::unexpected(BootstrapError::MainModuleError);
+        }
 
-        // Build loader structures
+        MemoryStatus memStatus = process_.initializePeb();
 
-        // Initialize process parameters
+        if (memStatus != MemoryStatus::Success) {
+            return std::unexpected(BootstrapError::PebInitError);
+        }
 
+        memStatus = process_.linkModulesList();
 
-        // Create primary thread
+        if (memStatus != MemoryStatus::Success) {
+            return std::unexpected(BootstrapError::PebInitError);
+        }
 
-        // Initialize stack
+        const ThreadCreateInfo info{
+            .entryPoint = image->entryPoint,
+            .returnAddress = 0,
+            .stackReserveSize = image->stackReserveSize,
+            .stackCommitSize = image->stackCommitSize
+        };
 
-        // Initialize TEB
+        auto threadOpt = process_.createThread(info);
 
-        // Initialize CPU context
+        if (!threadOpt) {
+            return std::unexpected(BootstrapError::ThreadCreateError);
+        }
+
+        //Thread* thread = *threadOpt;
 
         // Mark process ready
+
+        return {};
 	}
 }
