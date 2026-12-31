@@ -1,10 +1,21 @@
 #include "PEFile.h"
+
 #include <algorithm>
 #include <bit>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <expected>
+#include <filesystem>
 #include <fstream>
+#include <ios>
 #include <limits>
+#include <span>
 #include <type_traits>
+
+#include "PeTypes.h"
+#include "windows/PeStructs.h"
+#include "windows/WinTypes.h"
 
 using win::IMAGE_DOS_HEADER;
 using win::IMAGE_OPTIONAL_HEADER;
@@ -62,13 +73,13 @@ std::expected<PEFile, PEError> PEFile::open(const std::filesystem::path& path) {
 // Accessors
 //*********************************************************************************************************//
 
-template<typename T> std::optional<T> PEFile::view(size_t offset) const {
+template<typename T> std::expected<T, PEError> PEFile::view(size_t offset, PEError error) const {
 
 	static_assert(std::is_trivially_copyable_v<T>);
 
 
 	if (offset > data_.size() || sizeof(T) > data_.size() - offset) {
-		return std::nullopt;
+		return std::unexpected(error);
 	}
 
 	T result;
@@ -78,20 +89,18 @@ template<typename T> std::optional<T> PEFile::view(size_t offset) const {
 }
 
 IMAGE_DOS_HEADER PEFile::dosHeader() const {
-	return *view<IMAGE_DOS_HEADER>(0);
+	return *view<IMAGE_DOS_HEADER>(0, PEError::InvalidDOSHeader);
 }
 
 IMAGE_NT_HEADERS PEFile::ntHeaders() const {
-	return *view<IMAGE_NT_HEADERS>(ntOffset_);
+	return *view<IMAGE_NT_HEADERS>(ntOffset_, PEError::InvalidNTHeader);
 }
 
-std::optional<IMAGE_SECTION_HEADER> PEFile::sectionHeader(size_t index) const {
+std::expected<IMAGE_SECTION_HEADER, PEError> PEFile::sectionHeader(size_t index) const {
 	
-	if (index >= numberOfSections_) {
-		return std::nullopt;
-	}
-
-	return view<IMAGE_SECTION_HEADER>(sectionTableOffset_ + index * sizeof(IMAGE_SECTION_HEADER));
+	if (index >= numberOfSections_) return std::unexpected(PEError::InvalidSectionTable);
+	return view<IMAGE_SECTION_HEADER>(sectionTableOffset_ + index * sizeof(IMAGE_SECTION_HEADER),
+		PEError::InvalidSectionTable);
 }
 
 std::span<const std::uint8_t> PEFile::data() const { 
@@ -124,11 +133,9 @@ std::expected<void, PEError> PEFile::parseHeaders() {
 
 std::expected<void, PEError> PEFile::validateDosHeader() {
 
-	auto dos = view<IMAGE_DOS_HEADER>(0);
+	auto dos = view<IMAGE_DOS_HEADER>(0, PEError::InvalidDOSHeader);
 	
-	if (!dos) {
-		return std::unexpected(PEError::InvalidDOSHeader);
-	}
+	if (!dos) return std::unexpected(dos.error());
 
 	if (dos->e_magic != win::IMAGE_DOS_SIGNATURE) {
 		return std::unexpected(PEError::InvalidDOSHeader);
@@ -146,11 +153,9 @@ std::expected<void, PEError> PEFile::validateDosHeader() {
 std::expected<void, PEError> PEFile::validateNtHeaders() {
 
 	// NT Header validation
-	auto nt = view<win::IMAGE_NT_HEADERS>(ntOffset_);
+	auto nt = view<win::IMAGE_NT_HEADERS>(ntOffset_, PEError::InvalidNTHeader);
 
-	if (!nt) {
-		return std::unexpected(PEError::InvalidNTHeader);
-	}
+	if (!nt) return std::unexpected(nt.error());
 
 	if (nt->Signature != win::IMAGE_NT_SIGNATURE) {
 		return std::unexpected(PEError::InvalidNTHeader);
@@ -228,11 +233,9 @@ std::expected<void, PEError> PEFile::validateNtHeaders() {
 
 std::expected<void, PEError> PEFile::validateSections() {
 	
-	const auto nt = view<IMAGE_NT_HEADERS>(ntOffset_);
+	const auto nt = view<IMAGE_NT_HEADERS>(ntOffset_, PEError::InvalidNTHeader);
 
-	if (!nt) {
-		return std::unexpected(PEError::InvalidNTHeader);
-	}
+	if (!nt) return std::unexpected(nt.error());
 
 	const auto& opt = nt->OptionalHeader;
 
@@ -242,11 +245,9 @@ std::expected<void, PEError> PEFile::validateSections() {
 
 		size_t offset = sectionTableOffset_ + (i * sizeof(IMAGE_SECTION_HEADER));
 
-		auto section = view<IMAGE_SECTION_HEADER>(offset);
+		auto section = view<IMAGE_SECTION_HEADER>(offset, PEError::InvalidSectionTable);
 
-		if (!section) {
-			return std::unexpected(PEError::InvalidSectionTable);
-		}
+		if (!section) return std::unexpected(section.error());
 
 		if (section->SizeOfRawData != 0) {
 			if (section->PointerToRawData > data_.size() || section->SizeOfRawData > data_.size() - section->PointerToRawData) {

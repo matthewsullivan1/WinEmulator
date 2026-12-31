@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
+
 #include "NtStructs.h"
+#include "windows/WinTypes.h"
 
 namespace win {
 
@@ -14,6 +16,7 @@ namespace win {
 		uint64_t TebAddress;
 		uint64_t EnvironmentPointer;
 		uint64_t ProcessId;
+		uint64_t ThreadId;
 		uint64_t RpcHandle;
 		uint64_t TlsAddress;
 		uint64_t PebAddress;
@@ -36,7 +39,7 @@ namespace win {
 		uint64_t						Reserved3[1];
 		uint64_t						ImageBaseAddress;
 		uint64_t						Ldr;
-		uint64_t						ProcessParameters = 0;
+		uint64_t						ProcessParameters = 0; // come back to this
 		uint64_t                        Reserved4[3];
 		uint64_t                        AtlThunkSListPtr;
 		uint64_t                        Reserved5;

@@ -1,18 +1,25 @@
 // GuestMemory.cpp 
 #include "GuestMemory.h"
+
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+
+#include "MemoryConst.h"
+#include "MemoryTypes.h"
+#include "common/Types.h"
 
 namespace emu {
 
-	MemoryStatus GuestMemory::mapPage(ptr_t pageBase, PageProtection protection) {
+	MemoryResult<> GuestMemory::mapPage(ptr_t pageBase, PageProtection protection) {
 
 		if (pageBase % PAGE_SIZE != 0) {
-			return MemoryStatus::MisalignedAddress;
+			return std::unexpected(MemoryError::MisalignedAddress);
 		}
 
 		if (pages_.contains(pageBase)) {
-			return MemoryStatus::AddressMapped;
+			return std::unexpected(MemoryError::AddressMapped);
 		}
 
 		pages_.emplace(pageBase, Page{
@@ -20,44 +27,44 @@ namespace emu {
 			.protection = protection
 			});
 
-		return MemoryStatus::Success;
+		return {};
 	}
 
-	MemoryStatus GuestMemory::unmapPage(ptr_t pageBase) {
+	MemoryResult<> GuestMemory::unmapPage(ptr_t pageBase) {
 		if (pageBase % PAGE_SIZE != 0) {
-			return MemoryStatus::MisalignedAddress;
+			return std::unexpected(MemoryError::MisalignedAddress);
 		}
 
 		if (!(pages_.contains(pageBase))) {
-			return MemoryStatus::InvalidAddress;
+			return std::unexpected(MemoryError::InvalidAddress);
 		}
 
 		pages_.erase(pageBase);
 
-		return MemoryStatus::Success;
+		return {};
 	}
 
-	MemoryStatus GuestMemory::ProtectPage(ptr_t pageBase, PageProtection protection) {
+	MemoryResult<> GuestMemory::protectPage(ptr_t pageBase, PageProtection protection) {
 		if (pageBase % PAGE_SIZE != 0) {
-			return MemoryStatus::MisalignedAddress;
+			return std::unexpected(MemoryError::MisalignedAddress);
 		}
 
 		if (!(pages_.contains(pageBase))) {
-			return MemoryStatus::InvalidAddress;
+			return std::unexpected(MemoryError::InvalidAddress);
 		}
 
 		pages_.at(pageBase).protection = protection;
 
-		return MemoryStatus::Success;
+		return {};
 	}
 
-	MemoryStatus GuestMemory::read(ptr_t address, void* dst, size_t size) const {
+	MemoryResult<> GuestMemory::read(ptr_t address, void* dst, size_t size) const {
 		if (!dst) {
-			return MemoryStatus::InvalidAddress;
+			return std::unexpected(MemoryError::InvalidAddress);
 		}
 
-		MemoryStatus status = validateRange(address, size, AccessType::Read);
-		if (status != MemoryStatus::Success) {
+		auto status = validateRange(address, size, AccessType::Read);
+		if (!status) {
 			return status;
 		}
 
@@ -80,16 +87,16 @@ namespace emu {
 			remaining -= bytesToCopy;
 		}
 
-		return MemoryStatus::Success;
+		return {};
 	}
 
-	MemoryStatus GuestMemory::write(ptr_t address, const void* src, size_t size) {
+	MemoryResult<> GuestMemory::write(ptr_t address, const void* src, size_t size) {
 		if (!src) {
-			return MemoryStatus::InvalidAddress;
+			return std::unexpected(MemoryError::InvalidAddress);
 		}
 
-		MemoryStatus status = validateRange(address, size, AccessType::Write);
-		if (status != MemoryStatus::Success) {
+		auto status = validateRange(address, size, AccessType::Write);
+		if (!status) {
 			return status;
 		}
 
@@ -114,16 +121,16 @@ namespace emu {
 			remaining -= bytesToCopy;
 		}
 
-		return MemoryStatus::Success;
+		return {};
 	}
 
-	MemoryStatus GuestMemory::validateRange(ptr_t address, size_t size, AccessType access) const {
+	MemoryResult<> GuestMemory::validateRange(ptr_t address, size_t size, AccessType access) const {
 		if (size == 0) {
-			return MemoryStatus::Success;
+			return {};
 		}
 
 		if (size > UINT64_MAX - address) {
-			return MemoryStatus::AddressOverflow;
+			return std::unexpected(MemoryError::AddressOverflow);
 		}
 
 		ptr_t currentAddr = address;
@@ -136,23 +143,23 @@ namespace emu {
 			auto it = pages_.find(pageBase);
 
 			if (it == pages_.end()) {
-				return MemoryStatus::InvalidAddress;
+				return std::unexpected(MemoryError::InvalidAddress);
 			}
 
 			switch (access) {
 			case AccessType::Read:
 				if (!canRead(it->second.protection))
-					return MemoryStatus::AccessViolation;
+					return std::unexpected(MemoryError::AccessViolation);
 				break;
 
 			case AccessType::Write:
 				if (!canWrite(it->second.protection))
-					return MemoryStatus::AccessViolation;
+					return std::unexpected(MemoryError::AccessViolation);
 				break;
 
 			case AccessType::Execute:
 				if (!canExecute(it->second.protection))
-					return MemoryStatus::AccessViolation;
+					return std::unexpected(MemoryError::AccessViolation);
 				break;
 			}
 
@@ -162,7 +169,7 @@ namespace emu {
 			remaining -= chunk;
 		}
 
-		return MemoryStatus::Success;
+		return {};
 	}
 
 	const Page* GuestMemory::findPage(ptr_t address) const {

@@ -1,11 +1,13 @@
 #pragma once
 
-#include "memory/MemoryManager.h"
-#include "imgui.h"
-#include "imgui_memory_editor.h"
-
 #include <array>
 #include <cstdint>
+
+#include "common/Types.h"
+#include "imgui.h" // IWYU pragma: keep
+#include "imgui_memory_editor.h"
+#include "memory/MemoryConst.h"
+#include "memory/MemoryManager.h"
 
 namespace gui {
 

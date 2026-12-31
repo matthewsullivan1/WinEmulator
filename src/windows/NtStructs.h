@@ -1,6 +1,7 @@
 #pragma once 
 
-#include "common/Types.h"
+#include <cstdint>
+
 #include "windows/WinTypes.h"
 
 namespace win {

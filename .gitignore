@@ -4,6 +4,7 @@ x64/
 *.vcxproj.user
 *.vcxproj.filters
 guest/windows/system32/
+guest/windows/.prepare-*/
 OLD/
 
 packages/

@@ -1,14 +1,20 @@
 #include "PeView.h"
 
-#include "imgui.h"
-#include "memory/MemoryManager.h"
-#include "pe/MappedPe.h"
-#include "runtime/ModuleManager.h"
-
 #include <cstddef>
 #include <cstdio>
 #include <iterator>
+#include <optional>
 #include <type_traits>
+
+#include "common/Types.h"
+#include "common/Diagnostics.h"
+#include "imgui.h"
+#include "memory/MemoryManager.h"
+#include "memory/MemoryTypes.h"
+#include "pe/MappedPe.h"
+#include "runtime/Module.h"
+#include "runtime/ModuleManager.h"
+#include "windows/PeStructs.h"
 
 namespace gui {
 namespace {
@@ -243,16 +249,17 @@ void ModuleDetails::drawSections(const emu::MemoryManager& memory) {
         clipper.Begin(headers.nt.FileHeader.NumberOfSections);
         while (clipper.Step()) {
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-                win::IMAGE_SECTION_HEADER section{};
-                const auto rva = headers.sectionTableRva + i * sizeof(section);
+                const auto rva = headers.sectionTableRva + i * sizeof(win::IMAGE_SECTION_HEADER);
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                if (memory.readObject(module.baseAddress + rva, section) != emu::MemoryStatus::Success) {
+                auto result = memory.readObject<win::IMAGE_SECTION_HEADER>(module.baseAddress + rva);
+                if (!result) {
                     ImGui::TextDisabled("Unreadable");
-                    ImGui::SetItemTooltip("Section header at RVA 0x%zX", rva);
+                    ImGui::SetItemTooltip("Section header at RVA 0x%zX (%s)", rva, emu::describe(result.error()));
                     continue;
                 }
 
+                const auto& section = *result;
                 // A PE section name can fill all eight bytes with no terminator.
                 ImGui::Text("%.*s", static_cast<int>(sizeof(section.Name)),
                             reinterpret_cast<const char*>(section.Name));
@@ -326,7 +333,7 @@ std::optional<emu::ptr_t> PeView::draw(bool* open) {
                 details.draw(memory_);
                 jump = details.jump;
             } else {
-                ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", headers.error());
+                ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", emu::describe(headers.error()).c_str());
             }
         }
     }

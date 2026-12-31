@@ -45,6 +45,9 @@ if(APPLE OR WIN32)
 endif()
 
 add_library(emu_core STATIC
+    src/common/Diagnostics.cpp
+    src/common/Diagnostics.h
+    src/pe/PeTypes.h
     src/memory/GuestMemory.cpp
     src/memory/MemoryManager.cpp
     
@@ -58,6 +61,20 @@ add_library(emu_core STATIC
     src/runtime/Thread.cpp
     src/runtime/ModuleManager.cpp
     src/runtime/RuntimeBootstrap.cpp
+
+    src/loader/LoaderTypes.h
+    src/memory/MemoryConst.h
+    src/memory/MemoryError.h
+    src/memory/MemoryTypes.h
+    src/memory/MemoryUtils.h
+    src/runtime/CpuContext.h
+    src/runtime/ThreadTypes.h
+    src/environment/GuestEnvironment.h
+    src/environment/GuestEnvironment.cpp
+    src/environment/GuestFileSystem.h
+    src/environment/GuestFileSystem.cpp
+    src/environment/FileSystemTypes.h
+    src/runtime/RuntimeTypes.h
 )
 
 target_include_directories(emu_core PUBLIC
@@ -67,11 +84,22 @@ target_include_directories(emu_core PUBLIC
 
 target_compile_features(emu_core PUBLIC cxx_std_23)
 
+if(MSVC)
+    # UTFCPP uses __cplusplus to select its std::u16string overloads.
+    target_compile_options(emu_core PRIVATE /Zc:__cplusplus)
+endif()
+
 add_executable(WinEmulator
     src/main.cpp
     src/gui/MemoryView.cpp
     src/gui/PeView.cpp
 )
+
+if(CMAKE_GENERATOR MATCHES "Visual Studio")
+    set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT WinEmulator)
+    # Guest image paths are relative to the repository root.
+    set_property(TARGET WinEmulator PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 
 target_include_directories(WinEmulator PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui_club/imgui_memory_editor
@@ -86,4 +114,15 @@ if(APPLE)
     target_compile_definitions(imgui PUBLIC
         GL_SILENCE_DEPRECATION
     )
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(emu_tests tests/RuntimeTests.cpp)
+    target_link_libraries(emu_tests PRIVATE emu_core)
+
+    add_test(NAME memory COMMAND emu_tests memory)
+    add_test(NAME bootstrap COMMAND emu_tests bootstrap)
+    add_test(NAME windows_guest COMMAND emu_tests guest "${CMAKE_CURRENT_SOURCE_DIR}/guest")
+    set_tests_properties(windows_guest PROPERTIES SKIP_RETURN_CODE 77)
 endif()

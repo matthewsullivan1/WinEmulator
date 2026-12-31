@@ -3,14 +3,26 @@
 #include "Loader.h"
 
 #include <algorithm>
-#include <iostream>
+#include <cstddef>
+#include <cstdint>
+#include <charconv>
 #include <filesystem>
+#include <string>
+#include <utility>
+#include <utf8.h>
+
+#include "LoaderTypes.h"
+#include "common/Types.h"
+#include "memory/MemoryConst.h"
+#include "memory/MemoryTypes.h"
+#include "pe/PEFile.h"
+#include "runtime/Module.h"
+#include "windows/PeStructs.h"
+#include "windows/WinTypes.h"
 
 using win::IMAGE_DOS_HEADER;
 using win::IMAGE_NT_HEADERS;
 
-
-using win::IMAGE_SECTION_HEADER;
 using win::IMAGE_DATA_DIRECTORY;
 using win::IMAGE_BASE_RELOCATION;
 
@@ -19,1032 +31,398 @@ using win::IMAGE_THUNK_DATA64;
 using win::IMAGE_SNAP_BY_ORDINAL64;
 using win::IMAGE_ORDINAL64;
 
-using win::IMAGE_DATA_DIRECTORY;
 using win::IMAGE_EXPORT_DIRECTORY;
 using win::IMAGE_DIRECTORY_ENTRY_EXPORT;
-
-
-using win::IMAGE_DIRECTORY_ENTRY_BASERELOC;
 
 using win::WORD;
 using win::DWORD;
 
 namespace emu {
 
-
-LoaderStatus Loader::loadImage(const PEFile& pe, Module& module, LoadMode mode) {
-
-
-	std::cout
-		<< "[LOAD] " << module.name
-		<< '\n';
-
+LoaderResult<> Loader::loadImage(const PEFile& pe, Module& module, LoadMode mode) {
 	module.state = ModuleState::Loading;
+	auto result = mapImage(pe, module);
+	if (result) result = relocateImage(pe, module);
+	if (result && mode == LoadMode::Full) result = resolveImageImports(pe, module);
+	if (result) result = setSectionProtections(pe, module);
 
-	LoaderStatus status = mapImage(pe, module);
-	if (status != LoaderStatus::Success) {
-		std::cout
-			<< "[ERROR] Failed to map " << module.name
-			<< " (status " << loaderStatusString(status) << ")\n";
-		return status;
-	}
-
-	status = relocateImage(pe, module);
-	if (status != LoaderStatus::Success) {
-		std::cout
-			<< "[ERROR] Failed to relocate " << module.name
-			<< " (status " << loaderStatusString(status) << ")\n";
-		return status;
-	}
-
-	if (mode == LoadMode::Full){
-		status = resolveImageImports(pe, module);
-		if (status != LoaderStatus::Success) {
-			std::cout
-				<< "[ERROR] Failed imports for " << module.name
-				<< " (status " << loaderStatusString(status) << ")\n";
-			return status;
+	if (!result) {
+		module.state = ModuleState::Failed;
+		if (result.error().module.empty()) result.error().module = module.name;
+		if (module.baseAddress) {
+			(void)process_.memory().release(module.baseAddress);
+			module.baseAddress = 0;
 		}
+		return result;
 	}
 
-
-	status = setSectionProtections(pe, module);
-	if (status != LoaderStatus::Success) {
-		std::cout
-			<< "[ERROR] Failed to set protections for " << module.name
-			<< " (status " << loaderStatusString(status) << ")\n";
-		return status;
-	}
-
-
-	// Move to after protections are set
-    module.state = mode == LoadMode::MapOnly
-        ? ModuleState::Mapped
-        : ModuleState::Loaded;
-
-	std::cout
-		<< "[DONE] " << module.name
-		<< '\n';
-
-	return LoaderStatus::Success;
+	module.state = mode == LoadMode::MapOnly ? ModuleState::Mapped : ModuleState::Loaded;
+	return {};
 }
 
+LoaderResult<> Loader::mapImage(const PEFile& pe, Module& module) {
+	const auto nt = pe.ntHeaders();
+	const auto& opt = nt.OptionalHeader;
+	if (opt.SectionAlignment != PAGE_SIZE)
+		return std::unexpected(LoaderError{LoaderStatus::UnsupportedSectionAlignment});
 
-LoaderStatus Loader::mapImage(const PEFile& pe, Module& module) {
+	auto& memory = process_.memory();
+	auto base = memory.reserve(opt.ImageBase, opt.SizeOfImage, RegionType::Image, PageProtection::ReadWrite);
+	if (!base && base.error() == MemoryError::AlreadyReserved)
+		base = memory.reserve(0, opt.SizeOfImage, RegionType::Image, PageProtection::ReadWrite);
+	if (!base) return std::unexpected(LoaderError{LoaderStatus::ImageReservationFailed, base.error()});
 
-	if (pe.ntHeaders().OptionalHeader.SectionAlignment != PAGE_SIZE) {
-		return LoaderStatus::UnsupportedSectionAlignment;
-	}
+	// loadImage owns cleanup from this point, including failures during mapping.
+	module.baseAddress = *base;
+	auto result = memory.commit(*base, opt.SizeOfHeaders, PageProtection::ReadWrite);
+	if (!result) return std::unexpected(LoaderError{LoaderStatus::ImageHeaderCommitFailed, result.error()});
+	result = memory.write(*base, pe.data().data(), opt.SizeOfHeaders);
+	if (!result) return std::unexpected(LoaderError{LoaderStatus::ImageHeaderMapFailed, result.error()});
 
-	auto nt = pe.ntHeaders();
+	for (size_t i = 0; i < nt.FileHeader.NumberOfSections; ++i) {
+		auto section = pe.sectionHeader(i);
+		if (!section) return std::unexpected(LoaderError{LoaderStatus::SectionReadFailed, section.error()});
 
-	// Reserve region for entire image
-	ptr_t imageBase = 0;
+		const auto dst = *base + section->VirtualAddress;
+		const auto size = std::max(section->Misc.VirtualSize, section->SizeOfRawData);
+		result = memory.commit(dst, size, PageProtection::ReadWrite);
+		if (!result) return std::unexpected(LoaderError{LoaderStatus::ImageSectionCommitFailed, result.error()});
 
-	// Attempt to reserve region @ preferred base address
-	MemoryStatus status = process_.memory().reserve(
-		nt.OptionalHeader.ImageBase,
-		nt.OptionalHeader.SizeOfImage,
-		RegionType::Image,
-		PageProtection::ReadWrite,
-		&imageBase
-	);
-	
-	// Let memory manager pick an address (preferred base isnt available)
-	if (status == MemoryStatus::AlreadyReserved) {
-		status = process_.memory().reserve(
-			0,
-			nt.OptionalHeader.SizeOfImage,
-			RegionType::Image,
-			PageProtection::ReadWrite,
-			&imageBase
-		);
-	}
-	
-	if (status != MemoryStatus::Success) {
-		return LoaderStatus::ImageReservationFailed;
-	}
-
-	// Commit header subregion
-	status = process_.memory().commit(
-		imageBase,
-		nt.OptionalHeader.SizeOfHeaders,
-		PageProtection::ReadWrite
-	);
-	
-	if (status != MemoryStatus::Success) {
-
-		process_.memory().release(imageBase);
-
-		return LoaderStatus::ImageHeaderCommitFailed;
-	}
-
-	// Write headers
-	status = process_.memory().write(
-		imageBase,
-		pe.data().data(),
-		nt.OptionalHeader.SizeOfHeaders
-	);
-
-	if (status != MemoryStatus::Success) {
-
-		process_.memory().release(imageBase);
-
-		return LoaderStatus::ImageHeaderMapFailed;
-	}
-
-	auto fileData = pe.data();
-
-	for (size_t i = 0; i < nt.FileHeader.NumberOfSections; i++) {
-
-		auto sectionOpt = pe.sectionHeader(i);
-		
-		if (!sectionOpt) {
-
-			process_.memory().release(module.baseAddress);
-			return LoaderStatus::SectionReadFailed;
+		if (section->SizeOfRawData) {
+			auto data = pe.data().subspan(section->PointerToRawData, section->SizeOfRawData);
+			result = memory.write(dst, data.data(), data.size());
+			if (!result) return std::unexpected(LoaderError{LoaderStatus::ImageSectionMapFailed, result.error()});
 		}
-
-		IMAGE_SECTION_HEADER section = *sectionOpt;
-		
-		uint64_t sectionDst = imageBase + section.VirtualAddress;
-
-		// Check for zero size? 
-		auto sectionData = fileData.subspan(
-			section.PointerToRawData,
-			section.SizeOfRawData
-		);
-
-		size_t mappedSize = std::max(
-			static_cast<size_t>(section.Misc.VirtualSize),
-			static_cast<size_t>(section.SizeOfRawData)
-		);
-
-		// Commit regardless of size of raw data
-		status = process_.memory().commit(
-			sectionDst,
-			mappedSize,
-			PageProtection::ReadWrite
-		);
-
-		if (status != MemoryStatus::Success) {
-
-			process_.memory().release(imageBase);
-
-			return LoaderStatus::ImageSectionCommitFailed;
-		}
-
-		// Only write when data exists
-		if (section.SizeOfRawData != 0) {
-			status = process_.memory().write(
-				sectionDst,
-				sectionData.data(),
-				sectionData.size()
-			);
-
-			if (status != MemoryStatus::Success) {
-
-				process_.memory().release(imageBase);
-
-				return LoaderStatus::ImageSectionMapFailed;
-			}
-		}
-
 	}
 
-	module.baseAddress = imageBase;
-
-	// ptr_t(0) reserved for modules with no entry point
-	module.entryPoint = nt.OptionalHeader.AddressOfEntryPoint == 0
-		? 0
-		: imageBase + nt.OptionalHeader.AddressOfEntryPoint;
-
-	module.sizeOfImage = pe.ntHeaders().OptionalHeader.SizeOfImage;
-
-	return LoaderStatus::Success;
+	module.entryPoint = opt.AddressOfEntryPoint ? *base + opt.AddressOfEntryPoint : 0;
+	module.sizeOfImage = opt.SizeOfImage;
+	module.stackCommitSize = opt.SizeOfStackCommit;
+	module.stackReserveSize = opt.SizeOfStackReserve;
+	return {};
 }
 
-LoaderStatus Loader::relocateImage(const PEFile& pe, Module& module) {
+LoaderResult<> Loader::relocateImage(const PEFile& pe, Module& module) {
+	const auto nt = pe.ntHeaders();
+	const auto& opt = nt.OptionalHeader;
+	if (module.baseAddress == opt.ImageBase) return {};
 
-	auto nt = pe.ntHeaders();
-	ptr_t preferredBase = nt.OptionalHeader.ImageBase;
-	
-	if (module.baseAddress == preferredBase) {
-		return LoaderStatus::Success;
-	}
+	if ((nt.FileHeader.Characteristics & win::IMAGE_FILE_RELOCS_STRIPPED) ||
+		opt.NumberOfRvaAndSizes <= win::IMAGE_DIRECTORY_ENTRY_BASERELOC)
+		return std::unexpected(LoaderError{LoaderStatus::ImageRelocationFailed});
 
-	// Relocs stripped & image isnt loaded at preferred base
-	if (nt.FileHeader.Characteristics & win::IMAGE_FILE_RELOCS_STRIPPED) {
-		return LoaderStatus::ImageRelocationFailed;
-	}
+	const auto dir = opt.DataDirectory[win::IMAGE_DIRECTORY_ENTRY_BASERELOC];
+	if (!dir.VirtualAddress || !dir.Size)
+		return std::unexpected(LoaderError{LoaderStatus::ImageRelocationFailed});
 
-	if (nt.OptionalHeader.NumberOfRvaAndSizes <= win::IMAGE_DIRECTORY_ENTRY_BASERELOC) {
-		return LoaderStatus::ImageRelocationFailed;
-	}
+	const auto malformed = std::unexpected(LoaderError{LoaderStatus::MalformedBaseRelocationDirectory});
+	if (!validImageRange(dir.VirtualAddress, dir.Size, module.sizeOfImage)) return malformed;
 
-	auto relocationBase = nt.OptionalHeader.DataDirectory[win::IMAGE_DIRECTORY_ENTRY_BASERELOC];
+	auto& memory = process_.memory();
+	const auto delta = module.baseAddress - opt.ImageBase;
+	const auto start = module.baseAddress + dir.VirtualAddress;
+	for (size_t offset = 0; offset < dir.Size; ) {
+		const auto remaining = dir.Size - offset;
+		if (remaining < sizeof(IMAGE_BASE_RELOCATION)) return malformed;
+		auto block = memory.readObject<IMAGE_BASE_RELOCATION>(start + offset);
+		if (!block) return std::unexpected(LoaderError{LoaderStatus::ImageRelocationFailed, block.error()});
+		if (block->SizeOfBlock < sizeof(*block) || block->SizeOfBlock > remaining ||
+			(block->SizeOfBlock - sizeof(*block)) % sizeof(WORD) != 0) return malformed;
 
-	if (relocationBase.VirtualAddress == 0 || relocationBase.Size == 0) {
-		return LoaderStatus::ImageRelocationFailed;
-	}
+		for (size_t pos = sizeof(*block); pos < block->SizeOfBlock; pos += sizeof(WORD)) {
+			auto entry = memory.readObject<WORD>(start + offset + pos);
+			if (!entry) return std::unexpected(LoaderError{LoaderStatus::ImageRelocationFailed, entry.error()});
+			const auto type = *entry >> 12;
+			if (type == win::IMAGE_REL_BASED_ABSOLUTE) continue;
+			if (type != win::IMAGE_REL_BASED_DIR64)
+				return std::unexpected(LoaderError{LoaderStatus::UnsupportedRelocationType});
 
-	if (!validImageRange(
-		relocationBase.VirtualAddress,
-		relocationBase.Size,
-		module.sizeOfImage
-	)) {
-		return LoaderStatus::ImageRelocationFailed;
-	}
-
-
-	uint64_t delta = module.baseAddress - preferredBase;
-	ptr_t blockAddress = module.baseAddress + relocationBase.VirtualAddress;
-	ptr_t relocationEnd = blockAddress + relocationBase.Size;
-
-	ptr_t directoryAddress = module.baseAddress + relocationBase.VirtualAddress;
-	uint64_t offset = 0;
-
-
-	while (offset < relocationBase.Size) {
-
-		uint64_t remaining = relocationBase.Size - offset;
-
-		if (remaining < sizeof(IMAGE_BASE_RELOCATION)) {
-			return LoaderStatus::ImageRelocationFailed;
+			const auto rva = uint64_t(block->VirtualAddress) + (*entry & 0x0FFF);
+			if (!validImageRange(rva, sizeof(uint64_t), module.sizeOfImage)) return malformed;
+			const auto address = module.baseAddress + rva;
+			auto value = memory.readObject<uint64_t>(address);
+			if (!value) return std::unexpected(LoaderError{LoaderStatus::ImageRelocationFailed, value.error()});
+			auto written = memory.writeObject(address, *value + delta);
+			if (!written) return std::unexpected(LoaderError{LoaderStatus::ImageRelocationFailed, written.error()});
 		}
-		
-		IMAGE_BASE_RELOCATION block{};
-
-		MemoryStatus status = process_.memory().read(
-			directoryAddress + offset,
-			&block,
-			sizeof(block)
-		);
-
-		if (status != MemoryStatus::Success) {
-			return LoaderStatus::ImageRelocationFailed;
-		}
-
-		if (block.SizeOfBlock < sizeof(block) || block.SizeOfBlock > remaining) {
-			return LoaderStatus::ImageRelocationFailed;
-		}
-
-		uint64_t len = block.SizeOfBlock - sizeof(block);
-
-		// # of entries not being multiple of 16 bits indicates malformed block
-		if (len % sizeof(WORD) != 0) {
-			return LoaderStatus::ImageRelocationFailed;
-		}
-
-		DWORD count = len / sizeof(WORD);
-
-		for (size_t i = 0; i < count; i++) {
-			
-			WORD entry{};
-
-			status = process_.memory().read(
-				directoryAddress + offset + sizeof(IMAGE_BASE_RELOCATION) + i * sizeof(WORD),
-				&entry,
-				sizeof(entry)
-			);
-
-			if (status != MemoryStatus::Success) return LoaderStatus::ImageRelocationFailed;
-
-			WORD type = entry >> 12;
-			WORD entryOffset = entry & 0x0FFF;
-
-			if (type == win::IMAGE_REL_BASED_ABSOLUTE) {
-				continue;
-			}
-
-			if (type != win::IMAGE_REL_BASED_DIR64) { // only relocation that 64 bit PEs use (aside from padding) 
-				return LoaderStatus::UnsupportedRelocationType;
-			}
-
-			ptr_t patchRva = uint64_t(block.VirtualAddress) + entryOffset;
-
-			if (!validImageRange(patchRva, sizeof(uint64_t), module.sizeOfImage)) {
-				return LoaderStatus::ImageRelocationFailed;
-			}
-
-			ptr_t patchAddr = module.baseAddress + patchRva;
-			uint64_t fix{};
-
-			// Read fix = (guest)*patchAddr
-			status = process_.memory().read(
-				patchAddr,
-				&fix,
-				sizeof(fix)
-			);
-
-			if (status != MemoryStatus::Success) {
-				return LoaderStatus::ImageRelocationFailed;
-			}
-
-			// apply patch
-			fix += delta;
-
-			// Write back patch
-			status = process_.memory().write(
-				patchAddr,
-				&fix,
-				sizeof(fix)
-			);
-
-			if (status != MemoryStatus::Success) {
-				return LoaderStatus::ImageRelocationFailed;
-			}
-
-		}
-
-		offset += block.SizeOfBlock;
-
+		offset += block->SizeOfBlock;
 	}
-
-	std::cout
-		<< "[RELOC] " << module.name
-		<< " 0x" << std::hex << preferredBase
-		<< " -> 0x" << module.baseAddress
-		<< std::dec << '\n';
-
-	return LoaderStatus::Success;
+	return {};
 }
 
-LoaderStatus Loader::resolveImageImports(const PEFile& pe, Module& currentModule) {
-	
-	IMAGE_DATA_DIRECTORY importDirectory = pe.ntHeaders().OptionalHeader.DataDirectory[win::IMAGE_DIRECTORY_ENTRY_IMPORT];
+LoaderResult<> Loader::resolveImageImports(const PEFile& pe, Module& currentModule) {
+	const auto opt = pe.ntHeaders().OptionalHeader;
+	if (opt.NumberOfRvaAndSizes <= win::IMAGE_DIRECTORY_ENTRY_IMPORT) return {};
+	const auto dir = opt.DataDirectory[win::IMAGE_DIRECTORY_ENTRY_IMPORT];
+	if (!dir.VirtualAddress) return {};
+	if (!validImageRange(dir.VirtualAddress, dir.Size, currentModule.sizeOfImage))
+		return std::unexpected(LoaderError{LoaderStatus::ImportDescriptorError});
 
-	if (importDirectory.VirtualAddress == 0) return LoaderStatus::Success;
+	auto& memory = process_.memory();
+	const auto base = currentModule.baseAddress;
+	const auto end = base + dir.VirtualAddress + dir.Size;
+	for (auto pos = base + dir.VirtualAddress; pos + sizeof(IMAGE_IMPORT_DESCRIPTOR) <= end;
+		 pos += sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
+		auto desc = memory.readObject<IMAGE_IMPORT_DESCRIPTOR>(pos);
+		if (!desc) return std::unexpected(LoaderError{LoaderStatus::ImportDescriptorError, desc.error()});
+		if (!desc->Name) return {};
 
-	// Guest address of current import descriptor - *src for temp import
-	ptr_t pImport = currentModule.baseAddress + importDirectory.VirtualAddress;
-	ptr_t end = pImport + importDirectory.Size;
-
-
-	while (pImport + sizeof(IMAGE_IMPORT_DESCRIPTOR)<= end) {
-
-		IMAGE_IMPORT_DESCRIPTOR currentImport;
-
-		MemoryStatus status = process_.memory().read(
-			pImport,
-			&currentImport,
-			sizeof(IMAGE_IMPORT_DESCRIPTOR)
-		);
-
-		if (status != MemoryStatus::Success) {
-			return LoaderStatus::ImportDescriptorError;
+		auto name = memory.readString(base + desc->Name, 260);
+		if (!name) return std::unexpected(LoaderError{LoaderStatus::ImportDescriptorError, name.error()});
+		if (name->starts_with("ext-ms-") || name->starts_with("api-ms-")) {
+			auto host = environment_.apiSets().resolve(*name, currentModule.name);
+			if (!host) return std::unexpected(LoaderError{LoaderStatus::ApiSetResolutionFailed, host.error(), *name});
+			*name = std::move(*host);
 		}
 
-		// indicates end of IDT
-		if (currentImport.Name == 0) {
-			break;
+		auto dependency = loadModule(*name);
+		if (!dependency) return std::unexpected(std::move(dependency.error()));
+		auto& deps = currentModule.dependencies;
+		if (*dependency != &currentModule && std::find(deps.begin(), deps.end(), *dependency) == deps.end())
+			deps.push_back(*dependency);
+
+		const auto hmodule = (*dependency)->baseAddress;
+		auto lookup = base + (desc->OriginalFirstThunk ? desc->OriginalFirstThunk : desc->FirstThunk);
+		auto iat = base + desc->FirstThunk;
+		for (;; lookup += sizeof(IMAGE_THUNK_DATA64), iat += sizeof(IMAGE_THUNK_DATA64)) {
+			auto thunk = memory.readObject<IMAGE_THUNK_DATA64>(lookup);
+			if (!thunk) return std::unexpected(LoaderError{LoaderStatus::ImportThunkReadFailed, thunk.error()});
+			if (!thunk->u1.AddressOfData) break;
+
+			LoaderResult<ptr_t> address;
+			std::string symbol;
+			if (IMAGE_SNAP_BY_ORDINAL64(thunk->u1.Ordinal)) {
+				const auto ordinal = static_cast<WORD>(IMAGE_ORDINAL64(thunk->u1.Ordinal));
+				address = resolveProcAddress(hmodule, ordinal);
+				if (!address) symbol = "#" + std::to_string(ordinal);
+			} else {
+				auto function = memory.readString(base + thunk->u1.AddressOfData + sizeof(WORD), 260);
+				if (!function) return std::unexpected(LoaderError{LoaderStatus::ImportNameReadFailed, function.error()});
+				address = resolveProcAddress(hmodule, *function);
+				if (!address) symbol = std::move(*function);
+			}
+			if (!address) {
+				auto& error = address.error();
+				if (error.module.empty()) error.module = *name;
+				if (error.symbol.empty()) error.symbol = std::move(symbol);
+				return std::unexpected(std::move(error));
+			}
+			auto written = memory.writeObject(iat, *address);
+			if (!written) return std::unexpected(LoaderError{LoaderStatus::IatWriteFailed, written.error()});
 		}
-		
-		ptr_t importNameRva = currentModule.baseAddress + currentImport.Name;
-		std::string importName;
-
-		status = process_.memory().readString(
-			importNameRva,
-			importName,
-			260
-		);
-
-		if (status != MemoryStatus::Success) { 
-			return LoaderStatus::ImportDescriptorError; 
-		}
-
-		// API set contracts : resolve host DLL, update import name
-		if (importName.starts_with("ext-ms-") || importName.starts_with("api-ms-")) {
-
-			auto host = apiSetResolver_.resolve(importName, currentModule.name);
-
-			if (!host) {
-				return LoaderStatus::ApiSetResolutionFailed;
-			}
-
-			importName = *host;
-		}
-
-		Module* dependency = process_.modules().findModule(importName);
-
-		if (dependency == nullptr) {
-
-			LoaderStatus imageStatus = loadModule(importName, &dependency);
-
-			if (imageStatus != LoaderStatus::Success) {
-				std::cout
-					<< "[ERROR] Failed to load dependency\n"
-					<< "        image:  " << currentModule.name << '\n'
-					<< "        module: " << importName << '\n'
-					<< "        status: "
-					<< loaderStatusString(imageStatus) << '\n';
-
-				return imageStatus;
-			}
-		}
-
-		if (dependency != &currentModule && std::find(currentModule.dependencies.begin(), currentModule.dependencies.end(), dependency) == currentModule.dependencies.end()) {
-			currentModule.dependencies.push_back(dependency);
-		}
-
-		ptr_t hmodule = dependency->baseAddress;
-
-		// Use IAT for function name/ordinal lookup when OriginalFirstThunk isnt present
-		DWORD lookupRva = (currentImport.OriginalFirstThunk != 0) ? currentImport.OriginalFirstThunk : currentImport.FirstThunk;
-		ptr_t intAddress = currentModule.baseAddress + lookupRva;
-		ptr_t iatAddress = currentModule.baseAddress + currentImport.FirstThunk;
-		
-		while (true) {
-
-			IMAGE_THUNK_DATA64 thunk;
-			
-			status = process_.memory().read(
-				intAddress,
-				&thunk,
-				sizeof(thunk)
-			);
-
-			if (status != MemoryStatus::Success) { 
-				std::cout
-					<< "[ERROR] Failed to read import thunk\n"
-					<< "        image:  " << currentModule.name << '\n'
-					<< "        module: " << importName << '\n'
-					<< "        thunk:  0x"
-					<< std::hex << intAddress
-					<< std::dec << '\n';
-
-				return LoaderStatus::ImportThunkReadFailed;
-			}
-
-			if (thunk.u1.AddressOfData == 0) {
-				break;
-			}
-
-			ptr_t resolvedAddress = 0;
-			
-			if (IMAGE_SNAP_BY_ORDINAL64(thunk.u1.Ordinal)) {
-				WORD ordinal = static_cast<WORD>(IMAGE_ORDINAL64(thunk.u1.Ordinal));
-
-				LoaderStatus ldrStatus = resolveProcAddress(
-					hmodule,
-					ordinal,
-					&resolvedAddress
-				);
-
-				if (ldrStatus != LoaderStatus::Success) {
-					std::cout
-						<< "[ERROR] Ordinal import resolution failed\n"
-						<< "        image:   " << currentModule.name << '\n'
-						<< "        module:  " << importName << '\n'
-						<< "        ordinal: " << ordinal << '\n'
-						<< "        status:  "
-						<< loaderStatusString(ldrStatus) << '\n';
-					
-					
-					return ldrStatus;
-				
-				}
-			}
-			else {
-				
-				ptr_t importByNameAddr = currentModule.baseAddress + thunk.u1.AddressOfData;
-				std::string functionName;
-
-				status = process_.memory().readString(
-					importByNameAddr + sizeof(WORD),
-					functionName,
-					260
-				);
-
-				if (status != MemoryStatus::Success) {
-					std::cout
-						<< "[ERROR] Failed to read import name\n"
-						<< "        image:   " << currentModule.name << '\n'
-						<< "        module:  " << importName << '\n'
-						<< "        address: 0x"
-						<< std::hex << importByNameAddr
-						<< std::dec << '\n';
-
-					return LoaderStatus::ImportNameReadFailed;
-				}
-
-				LoaderStatus ldrStatus = resolveProcAddress(
-					hmodule,
-					functionName,
-					&resolvedAddress
-				);
-
-				if (ldrStatus != LoaderStatus::Success) {
-					std::cout
-						<< "[ERROR] Import resolution failed\n"
-						<< "        image:    " << currentModule.name << '\n'
-						<< "        module:   " << importName << '\n'
-						<< "        function: " << functionName << '\n'
-						<< "        status:   "
-						<< loaderStatusString(ldrStatus) << '\n';
-
-					return ldrStatus;
-				}
-			}
-
-			status = process_.memory().write(
-				iatAddress,
-				&resolvedAddress,
-				sizeof(resolvedAddress)
-			);
-
-			if (status != MemoryStatus::Success) {
-				std::cout
-					<< "[ERROR] Failed to write IAT entry\n"
-					<< "        image:   " << currentModule.name << '\n'
-					<< "        module:  " << importName << '\n'
-					<< "        address: 0x"
-					<< std::hex << iatAddress
-					<< std::dec << '\n';
-
-				return LoaderStatus::IatWriteFailed;
-			}
-
-			intAddress += sizeof(IMAGE_THUNK_DATA64);
-			iatAddress += sizeof(IMAGE_THUNK_DATA64);
-		}
-
-		pImport += sizeof(IMAGE_IMPORT_DESCRIPTOR);
 	}
-
-	
-	return LoaderStatus::Success;
+	return std::unexpected(LoaderError{LoaderStatus::ImportDescriptorError});
 }
 
-LoaderStatus Loader::loadExecutable(std::filesystem::path path, LoadMode mode) {
-
-	const auto imageOpt = PEFile::open(path);
-
-	if (!imageOpt) {
-		return LoaderStatus::InvalidImage;
+LoaderResult<Module*> Loader::loadExecutable(std::u16string_view guestPath, LoadMode mode) {
+	auto path = environment_.filesystem().resolvePath(guestPath);
+	if (!path) {
+		// Only format paths accepted by the guest's ASCII path policy.
+		std::string requested;
+		if (std::all_of(guestPath.begin(), guestPath.end(), [](char16_t c) { return c >= 32 && c <= 126; }))
+			requested = utf8::utf16to8(std::u16string(guestPath));
+		return std::unexpected(LoaderError{LoaderStatus::FailedToLocateImage, path.error(), std::move(requested)});
 	}
 
+	const auto filename = guestPath.substr(guestPath.find_last_of(u'\\') + 1);
+	auto name = utf8::utf16to8(std::u16string(filename));
+	auto pe = PEFile::open(path->hostPath);
+	if (!pe) return std::unexpected(LoaderError{LoaderStatus::InvalidImage, pe.error(), name});
+	const auto flags = pe->ntHeaders().FileHeader.Characteristics;
+	if (mode == LoadMode::Full && (!(flags & win::IMAGE_FILE_EXECUTABLE_IMAGE) || (flags & win::IMAGE_FILE_DLL)))
+		return std::unexpected(LoaderError{LoaderStatus::InvalidImage, {}, name});
 
-	Module* exe = process_.modules().addModule(path.filename().string());
-	if (exe == nullptr) {
-		return LoaderStatus::InvalidImageContext;
-	}
+	if (process_.modules().mainModule() || process_.modules().findModule(name))
+		return std::unexpected(LoaderError{LoaderStatus::InvalidImageContext, {}, name});
 
+	auto* exe = process_.modules().addModule(name);
 	exe->type = ImageType::Executable;
-	exe->path = path;
-
+	exe->path = std::move(*path);
+	auto result = loadImage(*pe, *exe, mode);
+	if (!result) return std::unexpected(std::move(result.error()));
 	process_.modules().setMainModule(exe);
-
-	return loadImage(*imageOpt, *exe, mode);
+	return exe;
 }
 
-LoaderStatus Loader::loadModule(const std::string& name, Module** moduleOut) {
-
-	if (moduleOut == nullptr) {
-		return LoaderStatus::InvalidImageContext;
-	}
-	
-	Module* module = process_.modules().findModule(name);
-
-	if (module != nullptr) {
-		*moduleOut = module;
-		return LoaderStatus::Success;
+LoaderResult<Module*> Loader::loadModule(const std::string& name) {
+	if (auto* module = process_.modules().findModule(name)) {
+		// Circular imports may reference an image while its imports are being resolved.
+		if (module->state == ModuleState::Failed || module->state == ModuleState::Mapped || !module->baseAddress)
+			return std::unexpected(LoaderError{LoaderStatus::InvalidModuleContext, {}, name});
+		return module;
 	}
 
-	const auto pathOpt = findImagePath(name);
-	if (!pathOpt) {
-		std::cout
-			<< "[ERROR] Failed to locate module\n"
-			<< "        module: " << name << '\n';
+	auto path = findImagePath(name);
+	if (!path) return std::unexpected(LoaderError{LoaderStatus::FailedToLocateImage, path.error(), name});
+	auto pe = PEFile::open(path->hostPath);
+	if (!pe) return std::unexpected(LoaderError{LoaderStatus::InvalidImage, pe.error(), name});
 
-		return LoaderStatus::FailedToLocateImage;
-	}
-
-	auto peOpt = PEFile::open(*pathOpt);
-	if (!peOpt) {
-		std::cout << "[ERROR] Failed to open module: " << name << '\n';
-		return LoaderStatus::InvalidImage;
-	}
-
-	// Setup new module to be loaded
-	module = process_.modules().addModule(name);
+	auto* module = process_.modules().addModule(name);
 	module->type = ImageType::DLL;
-	module->path = *pathOpt;
-
-	LoaderStatus status = loadImage(*peOpt, *module, LoadMode::Full);
-	if (status != LoaderStatus::Success) {
-		return status;
-	}
-
-	// Wait for module to finish loading & write back new Module pointer
-	*moduleOut = module;
-
-	return LoaderStatus::Success;
+	module->path = std::move(*path);
+	auto result = loadImage(*pe, *module, LoadMode::Full);
+	if (!result) return std::unexpected(std::move(result.error()));
+	return module;
 }
 
-std::optional<std::filesystem::path> Loader::findImagePath(const std::string& name) {
+std::expected<ResolvedPath, FileSystemError> Loader::findImagePath(const std::string& name) {
 
-	static const std::filesystem::path systemDirectory = "guest/windows/system32";
-
-	std::filesystem::path candidate = systemDirectory / name;
-
-	if (std::filesystem::is_regular_file(candidate)) {
-		return candidate;
+	if (name.empty() || name.find_first_of("/\\") != std::string::npos || !utf8::is_valid(name.begin(), name.end())) {
+		return std::unexpected(FileSystemError::InvalidPath);
 	}
 
-	return std::nullopt;
+	std::u16string guestPath = environment_.systemDirectory() + u"\\" + utf8::utf8to16(name);
+
+	auto resolved = environment_.filesystem().resolvePath(guestPath);
+
+	if (!resolved) {
+		return std::unexpected(resolved.error());
+	}
+
+	std::error_code ec;
+
+	if (!std::filesystem::is_regular_file(resolved->hostPath, ec)) {
+		if (ec == std::errc::permission_denied) return std::unexpected(FileSystemError::AccessDenied);
+		return std::unexpected(ec ? FileSystemError::Other : FileSystemError::FileNotFound);
+	}
+
+	return resolved;
 
 }
 
-LoaderStatus Loader::getExportContext(uint64_t hmodule, IMAGE_DATA_DIRECTORY* out) {
-	if (hmodule == 0) {
-		return LoaderStatus::InvalidImage;
-	}
+LoaderResult<IMAGE_DATA_DIRECTORY> Loader::getExportContext(ptr_t base) {
+	if (!base) return std::unexpected(LoaderError{LoaderStatus::InvalidImage});
+	auto& memory = process_.memory();
+	auto dos = memory.readObject<IMAGE_DOS_HEADER>(base);
+	if (!dos) return std::unexpected(LoaderError{LoaderStatus::ExportDirectoryReadFailed, dos.error()});
+	if (dos->e_magic != win::IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0)
+		return std::unexpected(LoaderError{LoaderStatus::InvalidImage, PEError::InvalidDOSHeader});
+	auto nt = memory.readObject<IMAGE_NT_HEADERS>(base + dos->e_lfanew);
+	if (!nt) return std::unexpected(LoaderError{LoaderStatus::ExportDirectoryReadFailed, nt.error()});
+	if (nt->Signature != win::IMAGE_NT_SIGNATURE)
+		return std::unexpected(LoaderError{LoaderStatus::InvalidImage, PEError::InvalidNTHeader});
 
-	IMAGE_DOS_HEADER dos;
-
-	MemoryStatus status = process_.memory().read(
-		hmodule,
-		&dos,
-		sizeof(dos)
-	);
-
-	if (status != MemoryStatus::Success) {
-		return LoaderStatus::ExportDirectoryReadFailed;
-	}
-
-	IMAGE_NT_HEADERS nt;
-
-	status = process_.memory().read(
-		hmodule + dos.e_lfanew,
-		&nt,
-		sizeof(nt)
-	);
-
-	if (status != MemoryStatus::Success) {
-		return LoaderStatus::ExportDirectoryReadFailed;
-	}
-
-	*out = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
-
-	return LoaderStatus::Success;
+	const auto& opt = nt->OptionalHeader;
+	const auto data = opt.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+	if (opt.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_EXPORT || !data.VirtualAddress)
+		return std::unexpected(LoaderError{LoaderStatus::ExportNotFound});
+	if (data.Size < sizeof(IMAGE_EXPORT_DIRECTORY) || !validImageRange(data.VirtualAddress, data.Size, opt.SizeOfImage))
+		return std::unexpected(LoaderError{LoaderStatus::ExportDirectoryReadFailed});
+	return data;
 }
 
-// Resolve by name
-LoaderStatus Loader::resolveProcAddress(ptr_t hmodule, const std::string& name, uint64_t* addrOut, size_t depth) {
-	
-	if (hmodule == 0 || name.empty() || addrOut == nullptr) {
-		return LoaderStatus::ExportTableReadFailed;
+LoaderResult<ptr_t> Loader::resolveProcAddress(ptr_t base, const std::string& name, size_t depth) {
+	if (name.empty()) return std::unexpected(LoaderError{LoaderStatus::InvalidArgument});
+	auto data = getExportContext(base);
+	if (!data) return std::unexpected(std::move(data.error()));
+
+	auto& memory = process_.memory();
+	auto exports = memory.readObject<IMAGE_EXPORT_DIRECTORY>(base + data->VirtualAddress);
+	if (!exports) return std::unexpected(LoaderError{LoaderStatus::ExportDirectoryReadFailed, exports.error()});
+	for (DWORD i = 0; i < exports->NumberOfNames; ++i) {
+		auto rva = memory.readObject<DWORD>(base + exports->AddressOfNames + sizeof(DWORD) * i);
+		if (!rva) return std::unexpected(LoaderError{LoaderStatus::ExportTableReadFailed, rva.error()});
+		auto function = memory.readString(base + *rva, 260);
+		if (!function) return std::unexpected(LoaderError{LoaderStatus::ExportTableReadFailed, function.error()});
+		if (*function != name) continue;
+
+		auto index = memory.readObject<WORD>(base + exports->AddressOfNameOrdinals + sizeof(WORD) * i);
+		if (!index) return std::unexpected(LoaderError{LoaderStatus::ExportTableReadFailed, index.error()});
+		return resolveExportIndex(base, *data, *exports, *index, depth);
 	}
-
-	IMAGE_DATA_DIRECTORY exportData{};
-
-	LoaderStatus status = getExportContext(hmodule, &exportData);
-
-	if (status != LoaderStatus::Success) {
-		return status;
-	}
-
-	ptr_t exportAddress = hmodule + exportData.VirtualAddress;
-	IMAGE_EXPORT_DIRECTORY exportDir{};
-
-	MemoryStatus memstatus = process_.memory().read(exportAddress, &exportDir, sizeof(exportDir));
-	if (memstatus != MemoryStatus::Success) return LoaderStatus::ExportDirectoryReadFailed; 
-
-	ptr_t names = hmodule + exportDir.AddressOfNames;
-	ptr_t functions = hmodule + exportDir.AddressOfFunctions;
-	ptr_t ordinals = hmodule + exportDir.AddressOfNameOrdinals;
-
-	for (DWORD i = 0; i < exportDir.NumberOfNames; ++i) {
-
-		DWORD nameRva = 0;
-
-		// Read name RVA
-		memstatus = process_.memory().read(names + sizeof(DWORD) * i, &nameRva, sizeof(nameRva));
-
-		if (memstatus != MemoryStatus::Success) {
-			return LoaderStatus::ExportTableReadFailed;
-		}
-
-		std::string functionName;
-
-		// Read function name
-		memstatus = process_.memory().readString(hmodule + nameRva, functionName, 260);
-
-		if (memstatus != MemoryStatus::Success) {
-			return LoaderStatus::ExportTableReadFailed;
-		}
-
-		// Compare current entry function name to target function name
-		if (functionName != name) {
-			continue;
-		}
-
-		WORD functionIndex;
-
-		// On name match, read ordinals[i] for function index
-		memstatus = process_.memory().read(ordinals + sizeof(WORD) * i, &functionIndex, sizeof(functionIndex)
-		);
-
-		if (memstatus != MemoryStatus::Success) {
-			return LoaderStatus::ExportTableReadFailed;
-		}
-
-		if (functionIndex >= exportDir.NumberOfFunctions) {
-			return LoaderStatus::ExportNotFound;
-		}
-
-		DWORD functionRva;
-
-		// Functions[ordinals[i]] = function address OR forwarder
-		memstatus = process_.memory().read(functions + sizeof(DWORD) * functionIndex, &functionRva, sizeof(functionRva));
-
-		if (memstatus != MemoryStatus::Success) {
-			return LoaderStatus::ExportTableReadFailed;
-		}
-
-		return resolveExportRva(
-			hmodule,
-			functionRva,
-			exportData.VirtualAddress,
-			exportData.Size,
-			addrOut,
-			depth
-		);
-	}
-
-	return LoaderStatus::ExportNotFound;
+	return std::unexpected(LoaderError{LoaderStatus::ExportNotFound});
 }
 
-// Resolve by ordinal
-LoaderStatus Loader::resolveProcAddress(ptr_t hmodule, WORD ordinal, uint64_t* addrOut, size_t depth) {
-	
-	if (hmodule == 0 || addrOut == nullptr) {
-		return LoaderStatus::ExportTableReadFailed;
-	}
-
-	IMAGE_DATA_DIRECTORY exportData{};
-
-	LoaderStatus status = getExportContext(hmodule, &exportData);
-
-	if (status != LoaderStatus::Success) {
-		return status;
-	}
-
-	IMAGE_EXPORT_DIRECTORY exportDir{};
-
-	MemoryStatus memstatus = process_.memory().read(
-		hmodule + exportData.VirtualAddress,
-		&exportDir,
-		sizeof(exportDir)
-	);
-
-	if (memstatus != MemoryStatus::Success) {
-		return LoaderStatus::ExportDirectoryReadFailed;
-	}
-
-	if (ordinal < exportDir.Base) {
-		return LoaderStatus::ExportNotFound;
-	}
-
-	DWORD functionIndex = static_cast<DWORD>(ordinal - exportDir.Base);
-
-	if (functionIndex >= exportDir.NumberOfFunctions) {
-		return LoaderStatus::ExportNotFound;
-	}
-
-	DWORD functionRva;
-
-	memstatus = process_.memory().read(
-		hmodule + exportDir.AddressOfFunctions + sizeof(DWORD) * functionIndex,
-		&functionRva,
-		sizeof(functionRva)
-	);
-
-	if (memstatus != MemoryStatus::Success) {
-		return LoaderStatus::ExportTableReadFailed;
-	}
-
-	return resolveExportRva(
-		hmodule,
-		functionRva,
-		exportData.VirtualAddress,
-		exportData.Size,
-		addrOut,
-		depth
-	);
+LoaderResult<ptr_t> Loader::resolveProcAddress(ptr_t base, WORD ordinal, size_t depth) {
+	auto data = getExportContext(base);
+	if (!data) return std::unexpected(std::move(data.error()));
+	auto exports = process_.memory().readObject<IMAGE_EXPORT_DIRECTORY>(base + data->VirtualAddress);
+	if (!exports) return std::unexpected(LoaderError{LoaderStatus::ExportDirectoryReadFailed, exports.error()});
+	if (ordinal < exports->Base) return std::unexpected(LoaderError{LoaderStatus::ExportNotFound});
+	return resolveExportIndex(base, *data, *exports, ordinal - exports->Base, depth);
 }
 
-LoaderStatus Loader::resolveExportRva(
-	uint64_t hmodule,
-	DWORD functionRva,
-	DWORD exportDirRva,
-	DWORD exportDirSize,
-	uint64_t* addrOut,
-	size_t depth)
-{
-	if (addrOut == nullptr) {
-		return LoaderStatus::InvalidArgument;
-	}
-
-	uint64_t exportEnd = static_cast<uint64_t>(exportDirRva) + exportDirSize;
-
-	// RVA inside export directory = forwarded export
-	if (functionRva >= exportDirRva && functionRva < exportEnd) {
-		
-		std::string forwarder;
-
-		MemoryStatus status = process_.memory().readString(
-			hmodule + functionRva,
-			forwarder,
-			260
-		);
-
-		if (status != MemoryStatus::Success) {
-			return LoaderStatus::ForwarderReadFailed;
-		}
-
-		return resolveForwarder(
-			forwarder,
-			hmodule,
-			addrOut,
-			depth + 1
-		);
-	}
-
-	*addrOut = hmodule + functionRva;
-
-	return LoaderStatus::Success;
+LoaderResult<ptr_t> Loader::resolveExportIndex(ptr_t base, const IMAGE_DATA_DIRECTORY& data,
+	const IMAGE_EXPORT_DIRECTORY& exports, DWORD index, size_t depth) {
+	if (index >= exports.NumberOfFunctions) return std::unexpected(LoaderError{LoaderStatus::ExportNotFound});
+	auto rva = process_.memory().readObject<DWORD>(base + exports.AddressOfFunctions + sizeof(DWORD) * index);
+	if (!rva) return std::unexpected(LoaderError{LoaderStatus::ExportTableReadFailed, rva.error()});
+	return resolveExportRva(base, *rva, data.VirtualAddress, data.Size, depth);
 }
 
-LoaderStatus Loader::resolveForwarder(const std::string& forwarder, ptr_t parentModuleBase, uint64_t* addrOut, size_t depth) {
+LoaderResult<ptr_t> Loader::resolveExportRva(ptr_t base, DWORD rva, DWORD exportRva, DWORD exportSize, size_t depth) {
+	if (!rva) return std::unexpected(LoaderError{LoaderStatus::ExportNotFound});
+	// Exports inside the directory are forwarder strings.
+	if (rva >= exportRva && rva - exportRva < exportSize) {
+		auto forwarder = process_.memory().readString(base + rva, 260);
+		if (!forwarder) return std::unexpected(LoaderError{LoaderStatus::ForwarderReadFailed, forwarder.error()});
+		return resolveForwarder(*forwarder, base, depth + 1);
+	}
+	return base + rva;
+}
+
+LoaderResult<ptr_t> Loader::resolveForwarder(const std::string& forwarder, ptr_t parentModuleBase, size_t depth) {
 	constexpr size_t MAX_FORWARD_DEPTH = 32;
+	if (depth > MAX_FORWARD_DEPTH)
+		return std::unexpected(LoaderError{LoaderStatus::ForwarderDepthExceeded, {}, {}, forwarder});
 
-	if (addrOut == nullptr || forwarder.empty()) {
-		return LoaderStatus::InvalidArgument;
-	}
+	const auto dot = forwarder.find('.');
+	if (dot == std::string::npos || dot == 0 || dot == forwarder.size() - 1)
+		return std::unexpected(LoaderError{LoaderStatus::InvalidForwarder, {}, {}, forwarder});
 
-	if (depth > MAX_FORWARD_DEPTH) {
-		std::cout
-			<< "[ERROR] Maximum forwarder depth exceeded\n"
-			<< "        forwarder: " << forwarder << '\n'
-			<< "        depth:     " << depth << '\n';
-
-		return LoaderStatus::ForwarderDepthExceeded;
-	}
-
-	size_t dot = forwarder.find('.');
-
-	if (dot == std::string::npos ||
-		dot == 0 ||
-		dot == forwarder.size() - 1)
-	{
-		std::cout
-			<< "[ERROR] Invalid forwarder string\n"
-			<< "        forwarder: " << forwarder << '\n';
-
-		return LoaderStatus::InvalidForwarder;
-	}
-
-	std::string moduleName = forwarder.substr(0, dot);
-	std::string exportName = forwarder.substr(dot + 1);
-
-	std::cout
-		<< "[FWD] " << forwarder
-		<< " (depth " << depth << ")\n";
-
-	// Forwarder strings generally omit the extension
-	if (!moduleName.ends_with(".dll")) {
-		moduleName += ".dll";
-	}
-
-	Module* parentModule = process_.modules().findModuleByBase(parentModuleBase);
-
-	// Handle API-set contracts too
+	auto moduleName = forwarder.substr(0, dot) + ".dll";
+	const auto symbol = forwarder.substr(dot + 1);
 	if (moduleName.starts_with("api-ms-") || moduleName.starts_with("ext-ms-")) {
-
-		auto host = apiSetResolver_.resolve(moduleName, parentModule->name);
-
-		if (!host) {
-			return LoaderStatus::ApiSetResolutionFailed;
-		}
-
-		moduleName = *host;
+		auto* parent = process_.modules().findModuleByBase(parentModuleBase);
+		if (!parent) return std::unexpected(LoaderError{LoaderStatus::InvalidModuleContext});
+		auto host = environment_.apiSets().resolve(moduleName, parent->name);
+		if (!host) return std::unexpected(LoaderError{LoaderStatus::ApiSetResolutionFailed, host.error(), moduleName, symbol});
+		moduleName = std::move(*host);
 	}
 
-	Module* host = process_.modules().findModule(moduleName);
-
-	if (host == nullptr) {
-
-		LoaderStatus status = loadModule(moduleName, &host);
-
-		if (status != LoaderStatus::Success) {
-			return status;
-		}
+	WORD ordinal{};
+	if (symbol.starts_with("#")) {
+		const char* end = symbol.data() + symbol.size();
+		auto parsed = std::from_chars(symbol.data() + 1, end, ordinal);
+		if (parsed.ec != std::errc{} || parsed.ptr != end)
+			return std::unexpected(LoaderError{LoaderStatus::InvalidForwarder, {}, moduleName, symbol});
 	}
-
-	if (host == nullptr) {
-		return LoaderStatus::ForwarderError;
+	auto host = loadModule(moduleName);
+	if (!host) return std::unexpected(std::move(host.error()));
+	const auto base = (*host)->baseAddress;
+	auto result = symbol.starts_with("#") ? resolveProcAddress(base, ordinal, depth)
+	                                      : resolveProcAddress(base, symbol, depth);
+	if (!result && result.error().module.empty()) {
+		result.error().module = moduleName;
+		result.error().symbol = symbol;
 	}
-
-	// Ordinal forwarder
-	if (exportName.starts_with("#")) {
-
-		if (exportName.size() == 1) {
-			return LoaderStatus::ForwarderError;
-		}
-
-		try {
-			unsigned long value = std::stoul(exportName.substr(1));
-
-			if (value > UINT16_MAX) {
-				return LoaderStatus::ForwarderError;
-			}
-
-			WORD ordinal = static_cast<WORD>(value);
-
-			return resolveProcAddress(
-				host->baseAddress,
-				ordinal,
-				addrOut,
-				depth
-			);
-		}
-		catch (...) {
-			return LoaderStatus::ForwarderError;
-		}
-	}
-
-	return resolveProcAddress(
-		host->baseAddress,
-		exportName,
-		addrOut,
-		depth
-	);
+	return result;
 }
 
-
-// Set protections for a single image
-LoaderStatus Loader::setSectionProtections(const PEFile& pe, Module& module) {
-
-	auto nt = pe.ntHeaders();
-
-
-	for (size_t i = 0; i < nt.FileHeader.NumberOfSections; i++) {
-
-		auto sectionOpt = pe.sectionHeader(i);
-
-		if (!sectionOpt) {
-
-			process_.memory().release(module.baseAddress);
-			return LoaderStatus::SectionReadFailed;
-		}
-
-		IMAGE_SECTION_HEADER section = *sectionOpt;
-
-		ptr_t sectionAddr = module.baseAddress + section.VirtualAddress;
-
-		size_t mappedSize = section.Misc.VirtualSize;
-		
-		PageProtection protection = decodeProtection(section.Characteristics);
-		MemoryStatus status = process_.memory().protect(sectionAddr, mappedSize, protection);
-
-		if (status != MemoryStatus::Success) {
-			return LoaderStatus::SectionProtectionUpdateFailed;
-		}
+LoaderResult<> Loader::setSectionProtections(const PEFile& pe, Module& module) {
+	for (size_t i = 0; i < pe.sections(); ++i) {
+		auto section = pe.sectionHeader(i);
+		if (!section) return std::unexpected(LoaderError{LoaderStatus::SectionReadFailed, section.error()});
+		const auto size = std::max(section->Misc.VirtualSize, section->SizeOfRawData);
+		if (!size) continue;
+		auto result = process_.memory().protect(module.baseAddress + section->VirtualAddress,
+			size, decodeProtection(section->Characteristics));
+		if (!result) return std::unexpected(LoaderError{LoaderStatus::SectionProtectionUpdateFailed, result.error()});
 	}
-
-	return LoaderStatus::Success;
+	return {};
 }
 
 PageProtection Loader::decodeProtection(uint32_t characteristics) {
-	
-	const bool x = (characteristics & 0x20000000) != 0;
-	const bool r = (characteristics & 0x40000000) != 0;
-	const bool w = (characteristics & 0x80000000) != 0;
-	
-	if (x) {
-		if (w) {
+	const bool executable = (characteristics & win::IMAGE_SCN_MEM_EXECUTE) != 0;
+	const bool readable = (characteristics & win::IMAGE_SCN_MEM_READ) != 0;
+	const bool writable = (characteristics & win::IMAGE_SCN_MEM_WRITE) != 0;
 
-			// No execute write only?
-			return PageProtection::ExecuteReadWrite;
-		}
-
-		return r
-			? PageProtection::ExecuteRead
-			: PageProtection::Execute;
+	if (executable) {
+		if (writable) return PageProtection::ExecuteReadWrite;
+		return readable ? PageProtection::ExecuteRead : PageProtection::Execute;
 	}
-
-	if (w) {
-		return PageProtection::ReadWrite;
-	}
-
-	return r
-		? PageProtection::ReadOnly
-		: PageProtection::NoAccess;
-
-	}
-
-
-
+	if (writable) return PageProtection::ReadWrite;
+	return readable ? PageProtection::ReadOnly : PageProtection::NoAccess;
 }
+
+} // namespace emu

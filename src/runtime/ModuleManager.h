@@ -1,8 +1,10 @@
 #pragma once
+#include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "Module.h"
+#include "common/Types.h"
 
 namespace emu {
 	class ModuleManager {
