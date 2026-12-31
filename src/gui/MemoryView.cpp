@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "common/Types.h"
+#include "common/Diagnostics.h"
 #include "imgui.h"
 #include "memory/MemoryConst.h"
 #include "memory/MemoryManager.h"
@@ -17,8 +18,7 @@ MemoryView::MemoryView(emu::MemoryManager& manager) : manager_(manager) {
 void MemoryView::draw(bool* open) {
 
     const auto canReadPage = [this](emu::ptr_t base) {
-        std::uint8_t byte;
-        return manager_.readObject(base, byte) == emu::MemoryStatus::Success;
+        return manager_.readObject<std::uint8_t>(base).has_value();
     };
 
     if (ImGui::Begin("Guest Memory", open)) {
@@ -53,7 +53,7 @@ void MemoryView::draw(bool* open) {
             buffer_.size()
         );
 
-        if (status == emu::MemoryStatus::Success) {
+        if (status) {
             if (pageBase != initialPage) {
                 // Paging clears the previous jump without taking keyboard focus.
                 editor_.HighlightMin = editor_.HighlightMax = 0;
@@ -68,7 +68,7 @@ void MemoryView::draw(bool* open) {
         else {
             ImGui::TextColored(
                 ImVec4(1, 0.4f, 0.4f, 1),
-                "Memory unavailable"
+                "Memory unavailable (%s)", emu::describe(status.error())
             );
         }
     }

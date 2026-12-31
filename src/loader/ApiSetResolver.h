@@ -2,28 +2,35 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <optional>
+#include <expected>
+#include <variant>
+#include "pe/PeTypes.h"
 #include <string>
 #include <vector>
 
 
 namespace emu {
 
+	enum class ApiSetStatus {
+		NotInitialized,
+		MissingSection,
+		InvalidSchema,
+		UnsupportedVersion,
+		InvalidContract,
+		ContractNotFound,
+		HostNotFound
+	};
+
+	using ApiSetError = std::variant<ApiSetStatus, PEError>;
+
 	class ApiSetResolver {
 
 	public:
-		bool initialize(const std::filesystem::path& schemaPath);
+		[[nodiscard]] std::expected<void, ApiSetError> initialize(const std::filesystem::path& schemaPath);
 
-		std::optional<std::string> resolve(const std::string& contract, const std::string& importingModule) const;
+		[[nodiscard]] std::expected<std::string, ApiSetStatus> resolve(const std::string& contract, const std::string& importingModule) const;
 
 	private:
-
-
-		struct HostMapping {
-			std::string importingModule;
-			std::string hostDll;
-		};
-
 		// raw data of apisetschema.dll .apiset section
 		std::vector<uint8_t> apiset_;
 

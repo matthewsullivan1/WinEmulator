@@ -37,10 +37,10 @@ namespace emu {
             return elementSize != 0 && offset <= size && count <= (size - offset) / elementSize;
         }
 
-        template<typename T> std::optional<T> readStruct(std::span<const uint8_t> data, size_t offset) {
+        template<typename T> std::expected<T, ApiSetStatus> readStruct(std::span<const uint8_t> data, size_t offset) {
 
             if (!validSchemaRange(offset, sizeof(T), data.size())) {
-                return std::nullopt;
+                return std::unexpected(ApiSetStatus::InvalidSchema);
             }
 
             T result{};
@@ -48,10 +48,10 @@ namespace emu {
             return result;
         }
 
-        std::optional<std::string> readUtf16(std::span<const uint8_t> data, uint32_t offset, uint32_t length) {
+        std::expected<std::string, ApiSetStatus> readUtf16(std::span<const uint8_t> data, uint32_t offset, uint32_t length) {
 
             if (length % 2 != 0 || !validSchemaRange(offset, length, data.size())) {
-                return std::nullopt;
+                return std::unexpected(ApiSetStatus::InvalidSchema);
             }
 
             std::string result;
@@ -62,7 +62,7 @@ namespace emu {
                 uint8_t hi = data[offset + i + 1];
 
                 if (hi != 0 || lo > 0x7F)
-                    return std::nullopt;
+                    return std::unexpected(ApiSetStatus::InvalidSchema);
 
                 result.push_back(static_cast<char>(lo));
             }
@@ -82,54 +82,42 @@ namespace emu {
         }
     }
 
-    bool ApiSetResolver::initialize(const std::filesystem::path& schemaPath) {
+    std::expected<void, ApiSetError> ApiSetResolver::initialize(const std::filesystem::path& schemaPath) {
+        auto schema = PEFile::open(schemaPath);
+        if (!schema) return std::unexpected(schema.error());
 
-        auto schemaOpt = PEFile::open(schemaPath);
-        if (!schemaOpt.has_value()) {
-            return false;
+        for (uint16_t i = 0; i < schema->sections(); ++i) {
+            auto section = schema->sectionHeader(i);
+            if (!section) return std::unexpected(section.error());
+            if (std::memcmp(section->Name, ".apiset", 8) != 0) continue;
+
+            const auto data = schema->data();
+            if (!validSchemaRange(section->PointerToRawData, section->SizeOfRawData, data.size()))
+                return std::unexpected(ApiSetStatus::InvalidSchema);
+
+            const auto bytes = data.subspan(section->PointerToRawData, section->SizeOfRawData);
+            auto header = readStruct<API_SET_NAMESPACE>(bytes, 0);
+            if (!header) return std::unexpected(header.error());
+            if (header->Size < sizeof(API_SET_NAMESPACE) || header->Size > bytes.size())
+                return std::unexpected(ApiSetStatus::InvalidSchema);
+            if (header->Version != 6) return std::unexpected(ApiSetStatus::UnsupportedVersion);
+            if (!validArray(header->EntryOffset, header->Count, sizeof(API_SET_NAMESPACE_ENTRY), header->Size) ||
+                !validArray(header->HashOffset, header->Count, sizeof(API_SET_HASH_ENTRY), header->Size))
+                return std::unexpected(ApiSetStatus::InvalidSchema);
+
+            apiset_.assign(bytes.begin(), bytes.begin() + header->Size);
+            return {};
         }
-
-        auto schema = *schemaOpt;
-
-        // Iterate over sections
-        for (uint16_t i = 0; i < schema.sections(); i++){
-
-            auto section = schema.sectionHeader(i);
-
-            if (section && std::memcmp(section->Name, ".apiset", 7) == 0 && (section->Name[7] == '\0')) {
-
-                auto data = schema.data();
-                size_t offset = section->PointerToRawData;
-                size_t size = section->SizeOfRawData;
-
-                if (offset > data.size() || size > data.size() - offset) {
-                    return false;
-                }
-
-                std::span<const uint8_t> apiset = data.subspan(offset, size);
-                apiset_.assign(apiset.begin(), apiset.end());
-            }
-        }
-
-        return true;
+        return std::unexpected(ApiSetStatus::MissingSection);
     }
 
-    std::optional<std::string> ApiSetResolver::resolve(const std::string& contract, const std::string& importingModule) const {
-    
+    std::expected<std::string, ApiSetStatus> ApiSetResolver::resolve(
+        const std::string& contract, const std::string& importingModule) const {
+        if (apiset_.empty()) return std::unexpected(ApiSetStatus::NotInitialized);
         std::span<const uint8_t> data(apiset_);
-
+        // The header and both index arrays were validated at initialization.
         auto header = readStruct<API_SET_NAMESPACE>(data, 0);
-        if (!header || header->Version != 6 || header->Size < sizeof(API_SET_NAMESPACE) || header->Size > data.size()) {
-            return std::nullopt;
-        }
-        
-        data = data.first(header->Size);
-
-        if (!validArray(header->EntryOffset, header->Count, sizeof(API_SET_NAMESPACE_ENTRY), data.size()) ||
-            !validArray(header->HashOffset, header->Count, sizeof(API_SET_HASH_ENTRY), data.size())) {
-
-            return std::nullopt;
-        }
+        if (!header) return std::unexpected(header.error());
 
         std::string normalizedContract = lowerAscii(contract);
 
@@ -139,9 +127,9 @@ namespace emu {
 
 
         // Remove version 
-        size_t dash = contract.rfind('-');
+        size_t dash = normalizedContract.rfind('-');
         if (dash == std::string::npos || dash == 0 || dash + 1 == normalizedContract.size()) {
-            return std::nullopt;
+            return std::unexpected(ApiSetStatus::InvalidContract);
         }
 
         std::string hashedName = normalizedContract.substr(0, dash);
@@ -170,6 +158,7 @@ namespace emu {
             size_t mid = low + (high - low) / 2;
 
             auto hashEntry = getHash(mid);
+            if (!hashEntry) return std::unexpected(hashEntry.error());
 
             if (hashEntry->Hash < targetHash) {
                 low = mid + 1;
@@ -183,29 +172,31 @@ namespace emu {
         // Search from [low, count] to verify hash is correct
         for (size_t pos = low; pos < header->Count; pos++) {
             auto hashEntry = getHash(pos);
+            if (!hashEntry) return std::unexpected(hashEntry.error());
 
 
             // current hash is greater than target hash. something went wrong
             if (hashEntry->Hash != targetHash) break;
 
-            if (hashEntry->Index >= header->Count) return std::nullopt;
+            if (hashEntry->Index >= header->Count) return std::unexpected(ApiSetStatus::InvalidSchema);
 
             auto entry = getEntry(hashEntry->Index);
+            if (!entry) return std::unexpected(entry.error());
 
             if (entry->HashedLength > entry->NameLength || !validSchemaRange(entry->NameOffset, entry->NameLength, data.size())) {
-                return std::nullopt;
+                return std::unexpected(ApiSetStatus::InvalidSchema);
             }
 
             auto name = readUtf16(data, entry->NameOffset, entry->HashedLength);
-            if (!name) return std::nullopt;
+            if (!name) return std::unexpected(name.error());
 
             if (lowerAscii(*name) != hashedName) {
                 continue;
             }
 
-            //
-            if (entry->ValueCount == 0 || !validArray(entry->ValueOffset, entry->ValueCount, sizeof(API_SET_VALUE_ENTRY), data.size())) {
-                return std::nullopt;
+            if (entry->ValueCount == 0) return std::unexpected(ApiSetStatus::HostNotFound);
+            if (!validArray(entry->ValueOffset, entry->ValueCount, sizeof(API_SET_VALUE_ENTRY), data.size())) {
+                return std::unexpected(ApiSetStatus::InvalidSchema);
             }
 
             std::string importer = lowerAscii(importingModule);
@@ -217,30 +208,29 @@ namespace emu {
 
             for (size_t i = 0; i < entry->ValueCount; ++i) {
                 auto value = readStruct<API_SET_VALUE_ENTRY>(data, entry->ValueOffset + i * sizeof(API_SET_VALUE_ENTRY));
-                if (!value) return std::nullopt;
+                if (!value) return std::unexpected(value.error());
 
                 if (value->NameLength == 0) {
-                    defaultValue = value;
+                    defaultValue = *value;
                     continue;
                 }
 
                 if (importer.empty()) continue;
 
                 auto name = readUtf16(data, value->NameOffset, value->NameLength);
-                if (!name) return std::nullopt;
+                if (!name) return std::unexpected(name.error());
 
                 if (lowerAscii(*name) == importer) {
-                    selected = value;
+                    selected = *value;
                     break;
                 }
             }
 
             if (!selected) selected = defaultValue;
-            if (!selected || selected->ValueLength == 0) return std::nullopt;
-
+            if (!selected || selected->ValueLength == 0) return std::unexpected(ApiSetStatus::HostNotFound);
             return readUtf16(data, selected->ValueOffset, selected->ValueLength);
         }
 
-        return std::nullopt;
+        return std::unexpected(ApiSetStatus::ContractNotFound);
     }
 }

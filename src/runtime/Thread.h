@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <expected>
 #include <cstdint>
 
 #include "CpuContext.h"
@@ -19,11 +20,11 @@ namespace emu {
 		explicit Thread(MemoryManager& manager) : manager_(manager) {}
 		~Thread();
 
-		MemoryStatus initializeStack(size_t reserveSize, size_t commitSize);
+		[[nodiscard]] std::expected<void, ThreadError> initializeStack(size_t reserveSize, size_t commitSize);
 
-		MemoryStatus initializeTeb(ptr_t pebAddress, uint32_t processId, uint32_t threadId);
+		[[nodiscard]] std::expected<void, ThreadError> initializeTeb(ptr_t pebAddress, uint32_t processId, uint32_t threadId);
 
-		MemoryStatus initializeContext(ptr_t entryPoint, ptr_t returnAddress);
+		[[nodiscard]] std::expected<void, ThreadError> initializeContext(ptr_t entryPoint, ptr_t returnAddress);
 
 		CpuContext& context() { return context_; }
 		const CpuContext& context() const { return context_; }
@@ -36,6 +37,10 @@ namespace emu {
 
 		Thread(const Thread&) = delete;
 		Thread& operator=(const Thread&) = delete;
+
+		ThreadState state() const noexcept { return threadState_; }
+
+		void setState(ThreadState state) noexcept { threadState_ = state; }
 
 	private:
 		MemoryManager& manager_;
@@ -50,7 +55,7 @@ namespace emu {
         CpuContext context_{};
 
 		std::uint32_t threadId_ = 0;
-		ThreadState state_ = ThreadState::Created;
+		ThreadState threadState_ = ThreadState::Created;
 		uint32_t exitCode_ = 0;
 
 

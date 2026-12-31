@@ -1,6 +1,7 @@
 #include "RuntimeBootstrap.h"
 
-#include <filesystem>
+#include <cassert>
+#include <utility>
 
 #include "Process.h"
 #include "loader/Loader.h"
@@ -15,34 +16,48 @@ namespace emu {
 
     RuntimeBootstrap::RuntimeBootstrap(Process& process, Loader& loader) : process_(process), loader_(loader) { }
 
+    std::expected<void, BootstrapError> RuntimeBootstrap::initialize(std::u16string_view executablePath) {
 
-    std::expected<void, BootstrapError> RuntimeBootstrap::initialize(std::u16string_view executablePath){
-        
-
-        // Load executable and dependencies
-        LoaderStatus loadStatus = loader_.loadExecutable(executablePath, emu::LoadMode::Full);
-
-        if (loadStatus != LoaderStatus::Success) {
-            return std::unexpected(BootstrapError::LoadExecutableFailed);
+        if (process_.state() != ProcessState::Created) {
+            return std::unexpected(BootstrapError{
+                .stage = BootstrapStage::ValidateState,
+                .cause = BootstrapStatus::InvalidProcessState
+            });
         }
 
-        Module* image = process_.modules().mainModule();
+        process_.setState(ProcessState::Initializing);
 
-        if (!image) {
-            return std::unexpected(BootstrapError::MainModuleError);
-        }
+        auto fail = [&](BootstrapStage stage, BootstrapCause cause) {
+            process_.setState(ProcessState::Failed);
 
-        MemoryStatus memStatus = process_.initializePeb();
+            return std::unexpected(BootstrapError{
+                .stage = stage,
+                .cause = std::move(cause)
+            });
+        };
 
-        if (memStatus != MemoryStatus::Success) {
-            return std::unexpected(BootstrapError::PebInitError);
-        }
+        auto loaded = loader_.loadExecutable(executablePath, LoadMode::Full);
+        if (!loaded) return fail(BootstrapStage::LoadExecutable, std::move(loaded.error()));
 
-        memStatus = process_.linkModulesList();
+        const Module* image = *loaded;
+        if (!image || image != process_.modules().mainModule())
+            return fail(BootstrapStage::ValidateImage, BootstrapStatus::MissingMainModule);
 
-        if (memStatus != MemoryStatus::Success) {
-            return std::unexpected(BootstrapError::PebInitError);
-        }
+        if (!image->entryPoint || image->entryPoint < image->baseAddress ||
+            image->entryPoint - image->baseAddress >= image->sizeOfImage)
+            return fail(BootstrapStage::ValidateImage, BootstrapStatus::InvalidEntryPoint);
+
+        auto page = process_.memory().query(image->entryPoint);
+        if (!page) return fail(BootstrapStage::ValidateImage, page.error());
+        if (page->state != MemoryState::Committed || page->allocationBase != image->baseAddress ||
+            !canExecute(page->protection))
+            return fail(BootstrapStage::ValidateImage, BootstrapStatus::NonExecutableEntryPoint);
+
+        auto peb = process_.initializePeb();
+        if (!peb) return fail(BootstrapStage::InitializePeb, peb.error());
+
+        auto linked = process_.linkModulesList();
+        if (!linked) return fail(BootstrapStage::LinkModules, linked.error());
 
         const ThreadCreateInfo info{
             .entryPoint = image->entryPoint,
@@ -51,16 +66,16 @@ namespace emu {
             .stackCommitSize = image->stackCommitSize
         };
 
-        auto threadOpt = process_.createThread(info);
+        auto created = process_.createThread(info);
+        if (!created) return fail(BootstrapStage::CreatePrimaryThread, created.error());
 
-        if (!threadOpt) {
-            return std::unexpected(BootstrapError::ThreadCreateError);
-        }
+        Thread* thread = *created;
+        assert(thread == process_.primaryThread());
 
-        //Thread* thread = *threadOpt;
+        thread->setState(ThreadState::Ready);
 
-        // Mark process ready
+        process_.setState(ProcessState::Ready);
 
         return {};
-	}
+    }
 }

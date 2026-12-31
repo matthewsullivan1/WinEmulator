@@ -7,19 +7,29 @@
 
 namespace emu {
 
-	bool GuestFileSystem::initialize(const std::filesystem::path& rootDirectory) {
+	namespace {
+		FileSystemError pathError(std::error_code ec) {
+			if (ec == std::errc::no_such_file_or_directory) return FileSystemError::FileNotFound;
+			if (ec == std::errc::permission_denied) return FileSystemError::AccessDenied;
+			if (ec == std::errc::not_a_directory) return FileSystemError::PathNotFound;
+			return FileSystemError::Other;
+		}
+	}
+
+	std::expected<void, FileSystemError> GuestFileSystem::initialize(const std::filesystem::path& rootDirectory) {
 
 		std::error_code ec;
 
 		auto root = std::filesystem::canonical(rootDirectory, ec);
 
-		if (ec || !std::filesystem::is_directory(root, ec)) {
-			return false;
+		if (ec) return std::unexpected(pathError(ec));
+		if (!std::filesystem::is_directory(root, ec)) {
+			return std::unexpected(ec ? pathError(ec) : FileSystemError::PathNotFound);
 		}
 
 		rootDirectory_ = std::move(root);
 
-		return true;
+		return {};
 	}
 
 
@@ -72,23 +82,12 @@ namespace emu {
 
 		auto resolved = std::filesystem::canonical(hostPath, ec);
 
-		if (ec) {
-			if (ec == std::errc::no_such_file_or_directory) {
-				return std::unexpected(FileSystemError::FileNotFound);
-			}
+		if (ec) return std::unexpected(pathError(ec));
 
-			if (ec == std::errc::permission_denied) {
-				return std::unexpected(FileSystemError::AccessDenied);
-			}
-
-			if (ec == std::errc::not_a_directory) {
-				return std::unexpected(FileSystemError::PathNotFound);
-			}
-
-			if (ec) {
-				return std::unexpected(FileSystemError::Other);
-			}
-		}
+		// Canonicalization may follow a link outside the guest drive.
+		const auto relative = resolved.lexically_relative(rootDirectory_);
+		if (relative.empty() || *relative.begin() == "..")
+			return std::unexpected(FileSystemError::AccessDenied);
 
 		return ResolvedPath{
 			.guestPath = std::u16string(guestPath),

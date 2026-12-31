@@ -2,9 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
+#include <bit>
+#include "MemoryError.h"
 #include "common/Types.h"
-
 
 namespace emu {
 
@@ -17,19 +17,16 @@ namespace emu {
         return value & ~(alignment - 1);
     }
 
-    constexpr std::optional<ptr_t> alignUp(ptr_t value, uint64_t alignment) {
-        if (alignment == 0) {
-            return std::nullopt;
+    constexpr MemoryResult<ptr_t> alignUp(ptr_t value, uint64_t alignment) {
+        if (!std::has_single_bit(alignment)) {
+            return std::unexpected(MemoryError::MisalignedAddress);
         }
 
         if (value > UINT64_MAX - (alignment - 1)) {
-            return std::nullopt;
+            return std::unexpected(MemoryError::AddressOverflow);
         }
 
         return (value + alignment - 1) & ~(alignment - 1);
     }
-
-
-
 
 };

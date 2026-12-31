@@ -1,29 +1,21 @@
-
-#include <filesystem>
-
 #include "GuestEnvironment.h"
-#include "GuestFileSystem.h"
+
+#include <utility>
 
 namespace emu {
 
-	bool GuestEnvironment::initialize(const std::filesystem::path& rootDirectory) {
+	std::expected<void, EnvironmentError> GuestEnvironment::initialize(const std::filesystem::path& rootDirectory) {
+		GuestFileSystem filesystem;
+		auto root = filesystem.initialize(rootDirectory);
+		if (!root) return std::unexpected(EnvironmentError{EnvironmentStage::OpenRoot, root.error()});
 
-		if (!filesystem_.initialize(rootDirectory)) {
-			return false;
-		}
+		auto schema = filesystem.resolvePath(systemDirectory_ + u"\\apisetschema.dll");
+		if (!schema) return std::unexpected(EnvironmentError{EnvironmentStage::LocateSchema, schema.error()});
 
-		auto schemaPath = filesystem_.resolvePath(
-			systemDirectory_ + u"\\apisetschema.dll"
-		);
+		auto loaded = apiSets_.initialize(schema->hostPath);
+		if (!loaded) return std::unexpected(EnvironmentError{EnvironmentStage::LoadSchema, loaded.error()});
 
-		if (!schemaPath) {
-			return false;
-		}
-
-		if (!apiSets_.initialize(schemaPath->hostPath)) {
-			return false;
-		}
-
-		return true;
+		filesystem_ = std::move(filesystem);
+		return {};
 	}
 }

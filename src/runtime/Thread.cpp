@@ -14,103 +14,100 @@ using emu::ptr_t;
 
 namespace emu {
 
-
 	// Stack parameters supplied by the thread caller
-	MemoryStatus Thread::initializeStack(size_t reserveSize, size_t commitSize) {
-		
+	std::expected<void, ThreadError> Thread::initializeStack(size_t reserveSize, size_t commitSize) {
+
 		// Note that windows has more size normalization rules to implement later
+		if (stackReservationBase_ != 0) {
+			return std::unexpected(ThreadError{ThreadStatus::InvalidThreadState});
+		}
 		if (commitSize == 0 || commitSize > reserveSize) {
-			return MemoryStatus::InvalidSize;
+			return std::unexpected(ThreadError{ThreadStatus::InvalidStackSize});
 		}
 
 		// Explicitly align sizes up here
 		auto alignedReserveOpt = alignUp(reserveSize, ALLOCATION_GRANULARITY);
-		if (!alignedReserveOpt) return MemoryStatus::AddressOverflow;
+		if (!alignedReserveOpt) return std::unexpected(ThreadError{ThreadStatus::StackInitializationFailed, alignedReserveOpt.error()});
 		ptr_t alignedReserve = *alignedReserveOpt;
 
 		auto alignedCommitOpt = alignUp(commitSize, PAGE_SIZE);
-		if (!alignedCommitOpt) return MemoryStatus::AddressOverflow;
+		if (!alignedCommitOpt) return std::unexpected(ThreadError{ThreadStatus::StackInitializationFailed, alignedCommitOpt.error()});
 		ptr_t alignedCommit = *alignedCommitOpt;
 
-		ptr_t reserveBase;
-		MemoryStatus status = manager_.reserve(
-			0, 
+		auto reserve = manager_.reserve(
+			0,
 			alignedReserve,
-			RegionType::Private, 
-			PageProtection::NoAccess, 
-			&reserveBase);
+			RegionType::Private,
+			PageProtection::NoAccess);
 
-		if (status != MemoryStatus::Success) return status;
+		if (!reserve) return std::unexpected(ThreadError{ThreadStatus::StackInitializationFailed, reserve.error()});
+		const ptr_t reserveBase = *reserve;
 
-		ptr_t stackBase = reserveBase + alignedReserve;					// Upper address of stack 
+		ptr_t stackBase = reserveBase + alignedReserve;					// Upper address of stack
 		ptr_t stackLimit = stackBase - alignedCommit;					// Lower address of committed region
 
-		status = manager_.commit(stackLimit, alignedCommit, PageProtection::ReadWrite);
+		auto status = manager_.commit(stackLimit, alignedCommit, PageProtection::ReadWrite);
 
-		if (status != MemoryStatus::Success) {
-			manager_.release(reserveBase);
-			return status;
+		if (!status) {
+			(void)manager_.release(reserveBase);
+			return std::unexpected(ThreadError{ThreadStatus::StackInitializationFailed, status.error()});
 		}
 
 		stackReservationBase_ = reserveBase;
 		stackLimit_ = stackLimit;
 		stackBase_ = stackBase;
 
-		return MemoryStatus::Success;
+		return {};
 	}
 
-	MemoryStatus Thread::initializeTeb(ptr_t pebAddress, uint32_t processId, uint32_t threadId) {
-		
+	std::expected<void, ThreadError> Thread::initializeTeb(ptr_t pebAddress, uint32_t processId, uint32_t threadId) {
+
 		// PEB and stack must be initialized, TEB must not be
-		// Should handle this differently - need more descriptive error that doesnt represent a memory failure
 		if (tebAddress_ != 0 || stackBase_ == 0 || stackLimit_ == 0 || stackReservationBase_ == 0 || pebAddress == 0) {
-			return MemoryStatus::InvalidAddress;
+			return std::unexpected(ThreadError{ThreadStatus::InvalidThreadState});
 		}
 
 		TEB teb{};
 
 		teb.ProcessId = processId;
-		teb.ThreadId = threadId; // Thread already stores this as a member
+		teb.ThreadId = threadId;
 		teb.StackBase = stackBase_;
 		teb.StackLimit = stackLimit_;
 		teb.PebAddress = pebAddress;
 
-		ptr_t tebAddress;
-		MemoryStatus status = manager_.allocate(
+		auto allocation = manager_.allocate(
 			0,
 			sizeof(TEB),
 			PageProtection::ReadWrite,
-			RegionType::Private,
-			&tebAddress
+			RegionType::Private
 		);
 
-		if (status != MemoryStatus::Success) return status;
+		if (!allocation) return std::unexpected(ThreadError{ThreadStatus::TebInitializationFailed, allocation.error()});
+		const auto tebAddress = *allocation;
 
 		teb.TebAddress = tebAddress;
 
-		status = manager_.writeObject(tebAddress, teb);
-		
-		if (status != MemoryStatus::Success) {
+		auto status = manager_.writeObject(tebAddress, teb);
 
-			manager_.release(tebAddress);
-			return status;
+		if (!status) {
+			(void)manager_.release(tebAddress);
+			return std::unexpected(ThreadError{ThreadStatus::TebInitializationFailed, status.error()});
 		}
 
 		tebAddress_ = tebAddress;
 		threadId_ = threadId;
 
-		return status;
+		return {};
 	}
 
-	MemoryStatus Thread::initializeContext(ptr_t entryPoint, ptr_t returnAddress) {
-		
-		// Need more descriptive statuses here
+	std::expected<void, ThreadError> Thread::initializeContext(ptr_t entryPoint, ptr_t returnAddress) {
+
 		if (stackBase_ == 0 || stackLimit_ == 0 || stackReservationBase_ == 0) {
-			return MemoryStatus::InvalidAddress;
+			return std::unexpected(ThreadError{ThreadStatus::InvalidThreadState});
 		}
 
 		if (tebAddress_ == 0) {
-			return MemoryStatus::InvalidAddress;
+			return std::unexpected(ThreadError{ThreadStatus::InvalidThreadState});
 		}
 
 		constexpr size_t shadowSpace = 0x20;
@@ -118,33 +115,33 @@ namespace emu {
 		constexpr size_t frameSize = shadowSpace + returnAddressSize;
 
 		if (stackBase_ - stackLimit_ < frameSize) {
-			return MemoryStatus::InvalidSize;
+			return std::unexpected(ThreadError{ThreadStatus::InvalidStackSize});
 		}
 
 		const ptr_t initialRsp = stackBase_ - frameSize;
 
-		MemoryStatus status = manager_.writeObject(
+		auto status = manager_.writeObject(
 			initialRsp,
 			returnAddress
 		);
 
-		if (status != MemoryStatus::Success) return status;
+		if (!status) return std::unexpected(ThreadError{ThreadStatus::ContextInitializationFailed, status.error()});
 
 		context_.gsBase = tebAddress_;
 		context_.rip = entryPoint;
 		context_.rsp = initialRsp;
 
-		return MemoryStatus::Success;
+		return {};
 
 	}
 
 	Thread::~Thread() {
 		if (tebAddress_ != 0) {
-			manager_.release(tebAddress_);
+			(void)manager_.release(tebAddress_);
 		}
 
 		if (stackReservationBase_ != 0) {
-			manager_.release(stackReservationBase_);
+			(void)manager_.release(stackReservationBase_);
 		}
 	}
 }

@@ -1,6 +1,9 @@
 #pragma once
 
 #include "windows/PeStructs.h"
+#include "memory/MemoryTypes.h"
+#include "pe/PeTypes.h"
+#include <variant>
 
 #include <cstddef>
 #include <expected>
@@ -17,7 +20,12 @@ struct MappedPeHeaders {
     std::size_t sectionTableRva = 0;
 };
 
-std::expected<MappedPeHeaders, const char*> readMappedPeHeaders(
+struct MappedPeError {
+    const char* context;
+    std::variant<PEError, MemoryError> cause;
+};
+
+std::expected<MappedPeHeaders, MappedPeError> readMappedPeHeaders(
     const MemoryManager& memory, const Module& module);
 
 }

@@ -30,15 +30,16 @@ namespace emu {
     public:
         explicit Loader(Process& process, const GuestEnvironment& environment) : process_(process), environment_(environment) {};
       
-        std::expected<ResolvedPath, FileSystemError> findImagePath(const std::string& name);
-        LoaderStatus loadExecutable(std::u16string_view guestPath, LoadMode mode = LoadMode::Full);
-        LoaderStatus loadModule(const std::string& name, Module** moduleOut);
-        LoaderStatus getExportContext(uint64_t hmodule, win::IMAGE_DATA_DIRECTORY* out);
+        [[nodiscard]] std::expected<ResolvedPath, FileSystemError> findImagePath(const std::string& name);
+        [[nodiscard]] LoaderResult<Module*> loadExecutable(std::u16string_view guestPath, LoadMode mode = LoadMode::Full);
 
-        LoaderStatus resolveProcAddress(uint64_t hmodule, const std::string& name, uint64_t* addrOut, size_t depth = 0);
-        LoaderStatus resolveProcAddress(uint64_t hmodule, win::WORD ordinal, uint64_t* addrOut, size_t depth = 0);
-        LoaderStatus resolveForwarder(const std::string& forwarder, uint64_t parentModuleBase, uint64_t* addrOut, size_t depth = 0);
-        LoaderStatus resolveExportRva(uint64_t hmodule, win::DWORD functionRva, win::DWORD exportDirRva, win::DWORD exportDirSize, uint64_t* addrOut, size_t depth = 0);
+        [[nodiscard]] LoaderResult<Module*> loadModule(const std::string& name);
+        [[nodiscard]] LoaderResult<win::IMAGE_DATA_DIRECTORY> getExportContext(ptr_t hmodule);
+
+        [[nodiscard]] LoaderResult<ptr_t> resolveProcAddress(uint64_t hmodule, const std::string& name, size_t depth = 0);
+        [[nodiscard]] LoaderResult<ptr_t> resolveProcAddress(uint64_t hmodule, win::WORD ordinal, size_t depth = 0);
+        [[nodiscard]] LoaderResult<ptr_t> resolveForwarder(const std::string& forwarder, uint64_t parentModuleBase, size_t depth = 0);
+        [[nodiscard]] LoaderResult<ptr_t> resolveExportRva(uint64_t hmodule, win::DWORD functionRva, win::DWORD exportDirRva, win::DWORD exportDirSize, size_t depth = 0);
 
         PageProtection decodeProtection(uint32_t characteristics);
 
@@ -47,12 +48,15 @@ namespace emu {
         const GuestEnvironment& environment_;
     
         // loadExecutable, loadModule establish preconditions for these
-        LoaderStatus loadImage(const PEFile& pe, Module& module, LoadMode mode);
-        LoaderStatus mapImage(const PEFile& pe, Module& module);
-        LoaderStatus relocateImage(const PEFile& pe, Module& module);
-        LoaderStatus resolveImageImports(const PEFile&, Module& module);
-        LoaderStatus setSectionProtections(const PEFile& pe, Module& module);
+        [[nodiscard]] LoaderResult<> loadImage(const PEFile& pe, Module& module, LoadMode mode);
+        [[nodiscard]] LoaderResult<> mapImage(const PEFile& pe, Module& module);
+        [[nodiscard]] LoaderResult<> relocateImage(const PEFile& pe, Module& module);
+        [[nodiscard]] LoaderResult<> resolveImageImports(const PEFile&, Module& module);
+        [[nodiscard]] LoaderResult<> setSectionProtections(const PEFile& pe, Module& module);
     
+        LoaderResult<ptr_t> resolveExportIndex(ptr_t base, const win::IMAGE_DATA_DIRECTORY& data,
+            const win::IMAGE_EXPORT_DIRECTORY& exports, win::DWORD index, size_t depth);
+
         static bool validImageRange(
             uint64_t rva,
             uint64_t size,

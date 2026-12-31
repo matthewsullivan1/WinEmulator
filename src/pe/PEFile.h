@@ -4,23 +4,22 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
-#include <optional>
 #include <span>
 #include <vector>
 
-#include "PeConst.h"
+#include "PeTypes.h"
 #include "windows/PeStructs.h"
 
 class PEFile {
 public:
 	// Returns constructed PEFile only on successful validation
-	static std::expected<PEFile, PEError> open(const std::filesystem::path& path);
+	[[nodiscard]] static std::expected<PEFile, PEError> open(const std::filesystem::path& path);
 
 	// Accessors
 	win::IMAGE_DOS_HEADER dosHeader() const;
 	win::IMAGE_NT_HEADERS ntHeaders() const;
-	std::optional<win::IMAGE_SECTION_HEADER> sectionHeader(size_t index) const;
-	uint16_t sections() { return numberOfSections_; }
+	[[nodiscard]] std::expected<win::IMAGE_SECTION_HEADER, PEError> sectionHeader(size_t index) const;
+	uint16_t sections() const { return numberOfSections_; }
 	std::span<const std::uint8_t> data() const;
 
 private:
@@ -33,7 +32,7 @@ private:
 	size_t sectionTableOffset_; 
 	uint16_t numberOfSections_;
 	
-	template<typename T> std::optional<T> view(std::size_t offset) const;
+	template<typename T> std::expected<T, PEError> view(std::size_t offset, PEError error) const;
 	std::expected<void, PEError> parseHeaders();
 	std::expected<void, PEError> validateDosHeader();
 	std::expected<void, PEError> validateNtHeaders();

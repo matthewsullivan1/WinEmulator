@@ -23,9 +23,9 @@ namespace emu {
 	class GuestFileSystem {
 
 	public:
-		bool initialize(const std::filesystem::path& rootDirectory);
+		[[nodiscard]] std::expected<void, FileSystemError> initialize(const std::filesystem::path& rootDirectory);
 
-		std::expected<ResolvedPath, FileSystemError> resolvePath(std::u16string_view guestPath) const;
+		[[nodiscard]] std::expected<ResolvedPath, FileSystemError> resolvePath(std::u16string_view guestPath) const;
 
 	private:
 

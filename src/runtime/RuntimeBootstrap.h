@@ -1,6 +1,6 @@
 #pragma once
 
-#include <filesystem>
+#include <string_view>
 #include <expected>
 
 #include "Process.h"
@@ -9,16 +9,13 @@
 
 namespace emu {
 
-
 	class RuntimeBootstrap {
-	
 
 	public:
 
 		RuntimeBootstrap(Process& process, Loader& loader);
 
-		std::expected<void, BootstrapError> initialize(std::u16string_view executablePath);
-
+		[[nodiscard]] std::expected<void, BootstrapError> initialize(std::u16string_view executablePath);
 
 	private:
 		Process& process_;

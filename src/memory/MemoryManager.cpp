@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <string>
 
 #include "MemoryConst.h"
@@ -10,15 +9,15 @@
 #include "common/Types.h"
 
 namespace emu {
-    MemoryStatus MemoryManager::reserve(ptr_t preferredAddress, size_t size, RegionType type, PageProtection protection, uint64_t* baseOut) {
+    MemoryResult<ptr_t> MemoryManager::reserve(ptr_t preferredAddress, size_t size, RegionType type, PageProtection protection) {
 
         if (size == 0) {
-            return MemoryStatus::InvalidSize;
+            return std::unexpected(MemoryError::InvalidSize);
         }
 
         auto alignedSizeOpt = alignUp(size, PAGE_SIZE);
         if (!alignedSizeOpt) {
-            return MemoryStatus::AddressOverflow;
+            return std::unexpected(alignedSizeOpt.error());
         }
 
         size = *alignedSizeOpt;
@@ -29,7 +28,7 @@ namespace emu {
             auto addressOpt = findFreeAddress(size);
 
             if (!addressOpt) {
-                return MemoryStatus::NoFreeAddress;
+                return std::unexpected(addressOpt.error());
             }
 
             address = *addressOpt;
@@ -37,14 +36,14 @@ namespace emu {
         else {
 
             if ((preferredAddress % ALLOCATION_GRANULARITY) != 0) {
-                return MemoryStatus::MisalignedAddress;
+                return std::unexpected(MemoryError::MisalignedAddress);
             }
 
             address = preferredAddress;
         }
 
         if (address >= MAX_USER_ADDRESS_EXCLUSIVE || size > MAX_USER_ADDRESS_EXCLUSIVE - address) {
-            return MemoryStatus::InvalidAddress;
+            return std::unexpected(MemoryError::InvalidAddress);
         }
 
         ptr_t end = address + size;
@@ -54,7 +53,7 @@ namespace emu {
             ptr_t regionEnd = region.base + region.size;
 
             if (address < regionEnd && region.base < end) {
-                return MemoryStatus::AlreadyReserved;
+                return std::unexpected(MemoryError::AlreadyReserved);
             }
         }
 
@@ -67,41 +66,37 @@ namespace emu {
                 .allocationProtection = protection
             }
         );
-        if (baseOut != nullptr) {
-            *baseOut = address;
-        }
-
-        return MemoryStatus::Success;
+        return address;
     }
 
-    MemoryStatus MemoryManager::commit(ptr_t address, size_t size, PageProtection protection) {
+    MemoryResult<> MemoryManager::commit(ptr_t address, size_t size, PageProtection protection) {
 
         if (size == 0) {
-            return (MemoryStatus::Success);
+            return {};
         }
 
         if (size > UINT64_MAX - address) {
-            return (MemoryStatus::AddressOverflow);
+            return std::unexpected(MemoryError::AddressOverflow);
         }
 
         ptr_t requestedEnd = address + size;
         const MemoryRegion* region = findRegion(address);
 
         if (!region) {
-            return (MemoryStatus::NotReserved);
+            return std::unexpected(MemoryError::NotReserved);
         }
 
         ptr_t regionEnd = region->size + region->base;
 
         if (requestedEnd > regionEnd) {
-            return (MemoryStatus::RangeCrossesRegion);
+            return std::unexpected(MemoryError::RangeCrossesRegion);
         }
 
         ptr_t commitBase = alignDown(address, PAGE_SIZE);
         auto commitEndOpt = alignUp(requestedEnd, PAGE_SIZE);
 
         if (!commitEndOpt) {
-            return (MemoryStatus::AddressOverflow);
+            return std::unexpected(commitEndOpt.error());
         }
 
         ptr_t commitEnd = *commitEndOpt;
@@ -113,43 +108,43 @@ namespace emu {
                 continue;
             }
 
-            MemoryStatus status = memory_.mapPage(page, protection);
+            auto status = memory_.mapPage(page, protection);
 
-            if (status != MemoryStatus::Success) {
-                return (status);
+            if (!status) {
+                return status;
             }
         }
 
-        return MemoryStatus::Success;
+        return {};
     }
 
-    MemoryStatus MemoryManager::decommit(ptr_t address, size_t size) {
+    MemoryResult<> MemoryManager::decommit(ptr_t address, size_t size) {
 
         if (size == 0) {
-            return (MemoryStatus::Success);
+            return {};
         }
 
         if (size > UINT64_MAX - address) {
-            return (MemoryStatus::AddressOverflow);
+            return std::unexpected(MemoryError::AddressOverflow);
         }
 
         ptr_t requestedEnd = address + size;
         const MemoryRegion* region = findRegion(address);
 
         if (!region) {
-            return (MemoryStatus::NotReserved);
+            return std::unexpected(MemoryError::NotReserved);
         }
 
         ptr_t regionEnd = region->size + region->base;
 
         if (requestedEnd > regionEnd) {
-            return (MemoryStatus::RangeCrossesRegion);
+            return std::unexpected(MemoryError::RangeCrossesRegion);
         }
 
         ptr_t decommitBase = alignDown(address, PAGE_SIZE);
         auto decommitEndOpt = alignUp(requestedEnd, PAGE_SIZE);
         if (!decommitEndOpt) {
-            return MemoryStatus::AddressOverflow;
+            return std::unexpected(decommitEndOpt.error());
         }
 
         ptr_t decommitEnd = *decommitEndOpt;
@@ -161,21 +156,21 @@ namespace emu {
                 continue;
             }
 
-            MemoryStatus status = memory_.unmapPage(page);
+            auto status = memory_.unmapPage(page);
 
-            if (status != MemoryStatus::Success) {
-                return (status);
+            if (!status) {
+                return status;
             }
         }
 
-        return MemoryStatus::Success;
+        return {};
     }
 
-    MemoryStatus MemoryManager::release(ptr_t address) {
+    MemoryResult<> MemoryManager::release(ptr_t address) {
         auto it = regions_.find(address);
 
         if (it == regions_.end()) {
-            return (MemoryStatus::InvalidRelease);
+            return std::unexpected(MemoryError::InvalidRelease);
         }
 
         const MemoryRegion& region = it->second;
@@ -183,41 +178,29 @@ namespace emu {
 
         for (ptr_t page = region.base; page < regionEnd; page += PAGE_SIZE) {
             if (memory_.findPage(page)) {
-                MemoryStatus status = memory_.unmapPage(page);
+                auto status = memory_.unmapPage(page);
 
-                if (status != MemoryStatus::Success) {
-                    return (status);
+                if (!status) {
+                    return status;
                 }
             }
         }
 
         regions_.erase(it);
 
-        return MemoryStatus::Success;
+        return {};
     }
 
-    MemoryStatus MemoryManager::allocate(ptr_t preferredAddress, size_t size, PageProtection protection, RegionType type, uint64_t* baseOut) {
+    MemoryResult<ptr_t> MemoryManager::allocate(ptr_t preferredAddress, size_t size, PageProtection protection, RegionType type) {
 
-        ptr_t base = 0;
-        MemoryStatus status = reserve(preferredAddress, size, type, protection, &base);
+        auto base = reserve(preferredAddress, size, type, protection);
+        if (!base) return std::unexpected(base.error());
 
-        if (status != MemoryStatus::Success) {
-            return status;
+        if (auto result = commit(*base, size, protection); !result) {
+            (void)release(*base);
+            return std::unexpected(result.error());
         }
-
-        status = commit(base, size, protection);
-
-        if (status != MemoryStatus::Success) {
-            release(base);
-            return status;
-        }
-
-        if (baseOut != nullptr) {
-            *baseOut = base;
-            return MemoryStatus::Success;
-        }
-
-        return MemoryStatus::Success;
+        return base;
     }
 
     const MemoryRegion* MemoryManager::findRegion(ptr_t address) const {
@@ -243,13 +226,13 @@ namespace emu {
         return nullptr;
     }
 
-    std::optional<MemoryInfo> MemoryManager::query(ptr_t address) const {
+    MemoryResult<MemoryInfo> MemoryManager::query(ptr_t address) const {
 
         MemoryInfo info{};
 
         ptr_t pageBase = alignDown(address, PAGE_SIZE);
         if (pageBase >= MAX_USER_ADDRESS_EXCLUSIVE) {
-            return std::nullopt;
+            return std::unexpected(MemoryError::InvalidAddress);
         }
 
         const MemoryRegion* region = findRegion(address);
@@ -312,12 +295,12 @@ namespace emu {
     }
 
 
-    std::optional<ptr_t> MemoryManager::findFreeAddress(size_t size) const {
+    MemoryResult<ptr_t> MemoryManager::findFreeAddress(size_t size) const {
 
         auto candidateOpt = alignUp(DYNAMIC_BASE, ALLOCATION_GRANULARITY);
 
         if (!candidateOpt) {
-            return std::nullopt;
+            return std::unexpected(candidateOpt.error());
         }
 
         ptr_t candidate = *candidateOpt;
@@ -325,7 +308,7 @@ namespace emu {
         for (const auto& [base, region] : regions_) {
 
             if (candidate >= MAX_USER_ADDRESS_EXCLUSIVE || size > MAX_USER_ADDRESS_EXCLUSIVE - candidate) {
-                return std::nullopt;
+                return std::unexpected(MemoryError::NoFreeAddress);
             }
 
             ptr_t candidateEnd = candidate + size;
@@ -339,7 +322,7 @@ namespace emu {
                 auto nextOpt = alignUp(regionEnd, ALLOCATION_GRANULARITY);
 
                 if (!nextOpt) {
-                    return std::nullopt;
+                    return std::unexpected(nextOpt.error());
                 }
 
                 candidate = *nextOpt;
@@ -347,98 +330,78 @@ namespace emu {
         }
 
         if (candidate >= MAX_USER_ADDRESS_EXCLUSIVE || size > MAX_USER_ADDRESS_EXCLUSIVE - candidate) {
-            return std::nullopt;
+            return std::unexpected(MemoryError::NoFreeAddress);
         }
 
         return candidate;
     }
 
-    MemoryStatus MemoryManager::read(ptr_t address, void* dst, size_t size) const {
+    MemoryResult<> MemoryManager::read(ptr_t address, void* dst, size_t size) const {
         return memory_.read(address, dst, size);
     }
 
-    MemoryStatus MemoryManager::write(ptr_t address, const void* src, size_t size) {
+    MemoryResult<> MemoryManager::write(ptr_t address, const void* src, size_t size) {
         return memory_.write(address, src, size);
     }
 
-    MemoryStatus MemoryManager::protect(ptr_t address, size_t size, PageProtection newProtect, PageProtection* oldProtect) {
+    MemoryResult<PageProtection> MemoryManager::protect(ptr_t address, size_t size, PageProtection newProtect) {
 
         const MemoryRegion* region = findRegion(address);
         if (!region) {
-            return MemoryStatus::NotReserved;
+            return std::unexpected(MemoryError::NotReserved);
         }
 
         if (size > UINT64_MAX - address) {
-            return MemoryStatus::AddressOverflow;
+            return std::unexpected(MemoryError::AddressOverflow);
         }
 
         ptr_t requestedEnd = address + size;
         ptr_t regionEnd = region->base + region->size;
 
         if (requestedEnd > regionEnd) {
-            return MemoryStatus::RangeCrossesRegion;
+            return std::unexpected(MemoryError::RangeCrossesRegion);
         }
 
         if (size == 0) {
-            return MemoryStatus::Success;
+            return std::unexpected(MemoryError::InvalidSize);
         }
 
         auto end = alignUp(address + size, PAGE_SIZE);
 
         if (!end) {
-            return MemoryStatus::AddressOverflow;
+            return std::unexpected(end.error());
         }
 
         ptr_t start = alignDown(address, PAGE_SIZE);
 
         // Verify that all pages in requested range are committed
-        for (ptr_t page = start; page < end; page += PAGE_SIZE) {
+        for (ptr_t page = start; page < *end; page += PAGE_SIZE) {
             if (!memory_.findPage(page)) {
-                return MemoryStatus::NotCommitted;
+                return std::unexpected(MemoryError::NotCommitted);
             }
         }
 
         PageProtection currentProtection = memory_.findPage(start)->protection;
 
-        for (ptr_t page = start; page < end; page += PAGE_SIZE) {
-            MemoryStatus status = memory_.ProtectPage(page, newProtect);
+        for (ptr_t page = start; page < *end; page += PAGE_SIZE) {
+            auto status = memory_.protectPage(page, newProtect);
 
-            if (status != MemoryStatus::Success) {
-                return status;
+            if (!status) {
+                return std::unexpected(status.error());
             }
         }
 
-        if (oldProtect) {
-            *oldProtect = currentProtection;
-        }
-
-        return MemoryStatus::Success;
+        return currentProtection;
     }
 
-    MemoryStatus MemoryManager::readString(ptr_t address, std::string& out, size_t maxLength) const {
-        out.clear();
-
+    MemoryResult<std::string> MemoryManager::readString(ptr_t address, size_t maxLength) const {
+        std::string out;
         for (size_t i = 0; i < maxLength; ++i) {
-            char c;
-
-            MemoryStatus status = read(
-                address + i,
-                &c,
-                sizeof(c)
-            );
-
-            if (status != MemoryStatus::Success) {
-                return status;
-            }
-
-            if (c == '\0') {
-                return MemoryStatus::Success;
-            }
-
-            out.push_back(c);
+            auto c = readObject<char>(address + i);
+            if (!c) return std::unexpected(c.error());
+            if (*c == '\0') return out;
+            out.push_back(*c);
         }
-
-        return MemoryStatus::InvalidSize;
+        return std::unexpected(MemoryError::InvalidSize);
     }
-
-};
+}

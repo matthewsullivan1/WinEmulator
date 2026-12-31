@@ -1,19 +1,8 @@
-//#include "common/Types.h"
-//#include "loader/Loader.h"
-//#include "memory/MemoryManager.h"
-//#include "runtime/Process.h"
-
-#include <array>
-#include <cstddef>
-#include <filesystem>
 #include <iostream>
-#include <string>
-#include <string_view>
 
-#include "loader/ApiSetResolver.h"
+#include "common/Diagnostics.h"
+#include "environment/GuestEnvironment.h"
 #include "loader/Loader.h"
-#include "loader/LoaderTypes.h"
-#include "memory/MemoryTypes.h"
 #include "runtime/Module.h"
 #include "runtime/Process.h"
 #include "runtime/RuntimeBootstrap.h"
@@ -26,48 +15,12 @@
 #include "gui/MemoryView.h"
 #include "gui/PeView.h"
 
-
-void testApiSetResolver(const emu::ApiSetResolver& resolver) {
-    struct TestCase {
-        std::string_view contract;
-        std::string_view importer;
-        bool expectSuccess;
-    };
-
-    constexpr std::array tests = {
-        TestCase{"api-ms-win-core-file-l1-1-0.dll", "test.exe", true},
-        TestCase{"api-ms-win-core-synch-l1-2-0.dll", "test.exe", true},
-        TestCase{"api-ms-win-core-heap-l1-1-0.dll", "test.exe", true},
-        TestCase{"api-ms-win-core-processthreads-l1-1-0.dll", "test.exe", true},
-        TestCase{"api-ms-win-core-libraryloader-l1-2-0.dll", "test.exe", true},
-        TestCase{"api-ms-win-this-contract-does-not-exist-l1-1-0.dll", "test.exe", false}
-    };
-
-    size_t passed = 0;
-
-    for (const auto& test : tests) {
-        auto result = resolver.resolve(std::string(test.contract), std::string(test.importer));
-        bool success = result.has_value() == test.expectSuccess;
-
-        std::cout << (success ? "[PASS] " : "[FAIL] ") << test.contract;
-
-        if (result) std::cout << " -> " << *result;
-        else std::cout << " -> unresolved";
-
-        std::cout << '\n';
-
-        if (success) ++passed;
-    }
-
-    std::cout << "\nPassed " << passed << "/" << tests.size() << " tests\n";
-}
-
-int main(int argc, char** argv) {
+int main() {
 
     emu::GuestEnvironment environment;
 
-    if (!environment.initialize("guest")) {
-        std::cerr << "Guest environment initialization failed\n";
+    if (auto init = environment.initialize("guest"); !init) {
+        std::cerr << "Guest environment initialization failed at " << emu::describe(init.error()) << '\n';
         return 1;
     }
 
@@ -78,15 +31,16 @@ int main(int argc, char** argv) {
     auto result = runtime.initialize(uR"(C:\prog.exe)");
 
     if (!result) {
-        std::cerr << "Runtime initialization failed\n";
+        std::cerr << "Runtime initialization failed at " << emu::describe(result.error()) << '\n';
         return 1;
     }
-   
+
     emu::Module* image = process.modules().mainModule();
 
-
-
-    if (!glfwInit()){
+    glfwSetErrorCallback([](int code, const char* message) {
+        std::cerr << "GLFW error " << code << " - " << message << '\n';
+    });
+    if (!glfwInit()) {
         return 1;
     }
     // Configure OpenGL context
@@ -125,9 +79,15 @@ int main(int argc, char** argv) {
     style.FontSizeBase = 18.0f;
     style.ScaleAllSizes(1.25f);
 
-    ImGui_ImplGlfw_InitForOpenGL(window, true);
-    ImGui_ImplOpenGL3_Init("#version 150");
-
+    const bool platformReady = ImGui_ImplGlfw_InitForOpenGL(window, true);
+    if (!platformReady || !ImGui_ImplOpenGL3_Init("#version 150")) {
+        std::cerr << (platformReady ? "ImGui OpenGL initialization failed\n" : "ImGui GLFW initialization failed\n");
+        if (platformReady) ImGui_ImplGlfw_Shutdown();
+        ImGui::DestroyContext();
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        return 1;
+    }
 
     gui::MemoryView memoryView(process.memory());
     gui::PeView peView(process.memory(), process.modules());
@@ -220,68 +180,4 @@ int main(int argc, char** argv) {
     glfwTerminate();
 
     return 0;
-
-
-
-
-
-
-
-
-
-
-    // emu::Process p;
-    // const std::filesystem::path api = "guest/windows/system32/apisetschema.dll";
-    // const std::filesystem::path prog = "guest/prog.exe";
-
-	// emu::ApiSetResolver a;
-    // if (!a.initialize(api)) {
-    //     return 1;
-    // }
-
-
-    // emu::Loader l(p, a);
-    // LoaderStatus status = l.loadExecutable(prog);
-
-
-
-
-
-	return 0;
 }
-
-
-/*
-Load guest profile/schema
-construct process
-construct loader with process and guest environment
-runtimeboostrap prepares process
-	- request main image and ntldll mappings 
-	- complete dependencies, relocations, imports
-	- construct supported process/thread environment
-	- finalize image protections
-
-
-memory
-- commit already committed page : succeeds for ordinary commitment within a valid reservation
-- commit a mixed range : preserve existing pages and commit the missing pages
-- decommit already reserved pages : succeeds for an otherwise valid range, those pages remain reserved
-- query within an allocation : return the consective run beginning at the queried page with matching attributes
-- query free address space : must be able to describe free ranges 
-- explicit unaligned reservation : windows facing operation applies its address/range normalization rules
-
-
-
-
-- Commit:
-	- already committed : succeeds
-	- mixed range of committed/reserved : preserve committed, commit reserved
-
-- Decommit reserved pages:
-	- Succeeds for the valid range of reserved pages
-
-- Query
-	- Return all pages w/ attributes, including those that are free
-
-- Explicitly unaligned reservation ? handled by MM? 
-*/

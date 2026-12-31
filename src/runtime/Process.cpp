@@ -5,10 +5,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <iostream>
+#include <limits>
 #include <memory>
 #include <string>
-#include <utf8.h>
+#include <utility>
 
 #include "Module.h"
 #include "Thread.h"
@@ -19,7 +19,6 @@
 #include "windows/WinStructs.h"
 #include "windows/WinTypes.h"
 
-using win::TEB;
 using win::PEB;
 using win::PEB_LDR_DATA;
 using win::LDR_DATA_TABLE_ENTRY;
@@ -28,123 +27,80 @@ using win::UNICODE_STRING;
 
 namespace emu {
 
+	namespace {
+		std::expected<UNICODE_STRING, ProcessError> writeUnicodeString(
+			MemoryManager& memory, const std::u16string& text) {
+			if (text.size() >= std::numeric_limits<uint16_t>::max() / sizeof(char16_t))
+				return std::unexpected(ProcessStatus::ModuleNameTooLong);
 
-	MemoryStatus Process::initializePeb() {
-
-		ptr_t pebAddress;
-		ptr_t ldrAddress;
-
-		PEB peb{};
-		PEB_LDR_DATA ldr{};
-
-		MemoryStatus status = memoryManager_.allocate(0, sizeof(PEB), PageProtection::ReadWrite, RegionType::Private, &pebAddress);
-
-		if (status != MemoryStatus::Success) {
-			return status;
+			UNICODE_STRING result{};
+			result.Length = static_cast<uint16_t>(text.size() * sizeof(char16_t));
+			result.MaximumLength = static_cast<uint16_t>(result.Length + sizeof(char16_t));
+			auto buffer = memory.allocate(0, result.MaximumLength, PageProtection::ReadWrite, RegionType::Private);
+			if (!buffer) return std::unexpected(buffer.error());
+			auto written = memory.write(*buffer, text.c_str(), result.MaximumLength);
+			if (!written) return std::unexpected(written.error());
+			result.Buffer = *buffer;
+			return result;
 		}
-
-		status = memoryManager_.allocate(0, sizeof(ldr), PageProtection::ReadWrite, RegionType::Private, &ldrAddress);
-
-		if (status != MemoryStatus::Success) {
-			return status;
-		}
-
-		pebAddress_ = pebAddress;
-		peb.ImageBaseAddress = moduleManager_.mainModule()->baseAddress;
-		peb.Ldr = ldrAddress;
-
-		ldr.Length = sizeof(PEB_LDR_DATA);
-
-		for (auto& module : moduleManager_.loadOrder()) {
-
-			uint64_t entryAddress;
-			LDR_DATA_TABLE_ENTRY entry{};
-
-			MemoryStatus status = memoryManager_.allocate(
-				0,
-				sizeof(LDR_DATA_TABLE_ENTRY),
-				PageProtection::ReadWrite,
-				RegionType::Private,
-				&entryAddress
-			);
-
-			if (status != MemoryStatus::Success) {
-				return status;
-			}
-
-
-			entry.DllBase = module->baseAddress;
-			entry.EntryPoint = module->entryPoint;
-			entry.SizeOfImage = module->sizeOfImage;
-
-			const std::u16string& modulePath = module->path.guestPath;
-			std::u16string moduleName = modulePath.substr(modulePath.find_last_of(u'\\') + 1);
-
-			UNICODE_STRING FullDllName;
-			UNICODE_STRING BaseDllName;
-
-			FullDllName.Length = static_cast<uint16_t>(sizeof(win::WCHAR) * modulePath.size());
-			BaseDllName.Length = static_cast<uint16_t>(sizeof(win::WCHAR) * moduleName.size());
-
-			FullDllName.MaximumLength = static_cast<uint16_t>(sizeof(win::WCHAR) * (modulePath.size() + 1));
-			BaseDllName.MaximumLength = static_cast<uint16_t>(sizeof(win::WCHAR) * (moduleName.size() + 1));
-
-			uint64_t pathBuf, nameBuf;
-
-			status = memoryManager_.allocate(0, static_cast<size_t>(FullDllName.MaximumLength), PageProtection::ReadWrite, RegionType::Private, &pathBuf);
-			if (status != MemoryStatus::Success) { return status; }
-
-			status = memoryManager_.allocate(0, static_cast<size_t>(BaseDllName.MaximumLength), PageProtection::ReadWrite, RegionType::Private, &nameBuf);
-			if (status != MemoryStatus::Success) { return status; }
-
-			FullDllName.Buffer = pathBuf;
-			BaseDllName.Buffer = nameBuf;
-
-			status = memoryManager_.write(pathBuf, modulePath.c_str(), FullDllName.MaximumLength);
-			if (status != MemoryStatus::Success) { return status; }
-
-			status = memoryManager_.write(nameBuf, moduleName.c_str(), BaseDllName.MaximumLength);
-			if (status != MemoryStatus::Success) { return status; }
-
-			entry.FullDllName = FullDllName;
-			entry.BaseDllName = BaseDllName;
-
-			status = memoryManager_.write(entryAddress, &entry, sizeof(entry));
-			if (status != MemoryStatus::Success) { return status; }
-
-			std::cout << "FullDllName:\t" << utf8::utf16to8(modulePath)
-			          << "\nBaseDllName:\t" << utf8::utf16to8(moduleName)
-			          << "\nVirtualAddress:\t" << entryAddress << "\n\n";
-
-			module->ldrEntryAddress = entryAddress;
-
-		}
-
-		status = memoryManager_.write(pebAddress, &peb, sizeof(PEB));
-		if (status != MemoryStatus::Success) { return status; }
-
-		status = memoryManager_.write(ldrAddress, &ldr, sizeof(PEB_LDR_DATA));
-		if (status != MemoryStatus::Success) return status;
-
-		return MemoryStatus::Success;
-
 	}
 
-	MemoryStatus Process::linkModulesList() {
+	std::expected<void, ProcessError> Process::initializePeb() {
+		if (pebAddress_ != 0) return std::unexpected(ProcessStatus::InvalidProcessState);
+		auto* image = moduleManager_.mainModule();
+		if (!image) return std::unexpected(ProcessStatus::MissingMainModule);
+
+		auto allocate = [&](size_t size) {
+			return memoryManager_.allocate(0, size, PageProtection::ReadWrite, RegionType::Private);
+		};
+		auto pebAddress = allocate(sizeof(PEB));
+		if (!pebAddress) return std::unexpected(pebAddress.error());
+		auto ldrAddress = allocate(sizeof(PEB_LDR_DATA));
+		if (!ldrAddress) return std::unexpected(ldrAddress.error());
 
 		PEB peb{};
+		peb.ImageBaseAddress = image->baseAddress;
+		peb.Ldr = *ldrAddress;
 		PEB_LDR_DATA ldr{};
-		MemoryStatus status;
+		ldr.Length = sizeof(PEB_LDR_DATA);
 
-		status = memoryManager_.read(pebAddress_, &peb, sizeof(PEB));
-		if (status != MemoryStatus::Success) { return status; }
+		for (auto* module : moduleManager_.loadOrder()) {
+			auto entryAddress = allocate(sizeof(LDR_DATA_TABLE_ENTRY));
+			if (!entryAddress) return std::unexpected(entryAddress.error());
 
-		status = memoryManager_.read(peb.Ldr, &ldr, sizeof(PEB_LDR_DATA));
-		if (status != MemoryStatus::Success) { return status; }
+			const auto& path = module->path.guestPath;
+			auto fullName = writeUnicodeString(memoryManager_, path);
+			if (!fullName) return std::unexpected(fullName.error());
+			auto baseName = writeUnicodeString(memoryManager_, path.substr(path.find_last_of(u'\\') + 1));
+			if (!baseName) return std::unexpected(baseName.error());
 
-		auto linkList = [&](size_t headOffset, size_t nodeOffset) -> MemoryStatus {
+			LDR_DATA_TABLE_ENTRY entry{};
+			entry.DllBase = module->baseAddress;
+			entry.EntryPoint = module->entryPoint;
+			entry.SizeOfImage = static_cast<uint32_t>(module->sizeOfImage);
+			entry.FullDllName = *fullName;
+			entry.BaseDllName = *baseName;
+			auto written = memoryManager_.writeObject(*entryAddress, entry);
+			if (!written) return std::unexpected(written.error());
+			module->ldrEntryAddress = *entryAddress;
+		}
 
-			uint64_t headAddress = peb.Ldr + headOffset;
+		auto written = memoryManager_.writeObject(*ldrAddress, ldr);
+		if (!written) return std::unexpected(written.error());
+		written = memoryManager_.writeObject(*pebAddress, peb);
+		if (!written) return std::unexpected(written.error());
+		pebAddress_ = *pebAddress;
+		return {};
+	}
+
+	std::expected<void, ProcessError> Process::linkModulesList() {
+		if (!pebAddress_) return std::unexpected(ProcessStatus::InvalidProcessState);
+		auto peb = memoryManager_.readObject<PEB>(pebAddress_);
+		if (!peb) return std::unexpected(peb.error());
+
+		auto linkList = [&](size_t headOffset, size_t nodeOffset) -> MemoryResult<> {
+
+			uint64_t headAddress = peb->Ldr + headOffset;
 
 			LIST_ENTRY head{};
 			size_t count = modules().loadOrder().size();
@@ -157,7 +113,7 @@ namespace emu {
 			else {
 				auto nodeAddress = [&](size_t i) -> uint64_t {
 					return modules().loadOrder()[i]->ldrEntryAddress + nodeOffset;
-					};
+				};
 
 				head.Flink = nodeAddress(0);
 				head.Blink = nodeAddress(count - 1);
@@ -174,136 +130,34 @@ namespace emu {
 						? headAddress
 						: nodeAddress(i + 1);
 
-					MemoryStatus result = memoryManager_.write(nodeAddress(i), &node, sizeof(node));
-					if (result != MemoryStatus::Success) return result;
+					auto result = memoryManager_.writeObject(nodeAddress(i), node);
+					if (!result) return result;
 				}
 			}
 
-			return memoryManager_.write(headAddress, &head, sizeof(head));
-			};
+			return memoryManager_.writeObject(headAddress, head);
+		};
 
-		status = linkList(
+		auto status = linkList(
 			offsetof(PEB_LDR_DATA, InLoadOrderModuleList),
 			offsetof(LDR_DATA_TABLE_ENTRY, InLoadOrderLinks)
 		);
-		if (status != MemoryStatus::Success) return status;
+		if (!status) return std::unexpected(status.error());
 
 		status = linkList(
 			offsetof(PEB_LDR_DATA, InMemoryOrderModuleList),
 			offsetof(LDR_DATA_TABLE_ENTRY, InMemoryOrderLinks)
 		);
-		if (status != MemoryStatus::Success) return status;
+		if (!status) return std::unexpected(status.error());
 
 		status = linkList(
 			offsetof(PEB_LDR_DATA, InInitializationOrderModuleList),
 			offsetof(LDR_DATA_TABLE_ENTRY, InInitializationOrderLinks)
 		);
-		if (status != MemoryStatus::Success) return status;
+		if (!status) return std::unexpected(status.error());
 
-		// Debug verification
-		//_GUEST_PEB peb{};
-		//_GUEST_PEB_LDR_DATA ldr{};
-
-		memoryManager_.read(pebAddress_, &peb, sizeof(peb));
-		memoryManager_.read(peb.Ldr, &ldr, sizeof(ldr));
-
-		auto verifyList = [&](const char* listName,
-			size_t headOffset,
-			size_t nodeOffset) {
-
-				uint64_t headAddress = peb.Ldr + headOffset;
-
-				LIST_ENTRY head{};
-				memoryManager_.read(headAddress, &head, sizeof(head));
-
-				std::cout << "\n" << listName << "\n";
-				std::cout << "Head: 0x" << std::hex << headAddress
-					<< " Flink: 0x" << head.Flink
-					<< " Blink: 0x" << head.Blink << "\n";
-
-				uint64_t current = head.Flink;
-				uint64_t previous = headAddress;
-				size_t count = 0;
-				bool valid = true;
-
-				while (current != headAddress && count < modules().loadOrder().size()) {
-
-					LIST_ENTRY node{};
-					MemoryStatus status = memoryManager_.read(current, &node, sizeof(node));
-
-					if (status != MemoryStatus::Success) {
-						valid = false;
-						break;
-					}
-
-					// Recover the containing LDR_DATA_TABLE_ENTRY address.
-					uint64_t entryAddress = current - nodeOffset;
-
-					LDR_DATA_TABLE_ENTRY entry{};
-					status = memoryManager_.read(entryAddress, &entry, sizeof(entry));
-
-					if (status != MemoryStatus::Success) {
-						valid = false;
-						break;
-					}
-
-					if (node.Blink != previous) {
-						valid = false;
-						std::cout << "  ERROR: Incorrect Blink\n";
-					}
-
-					std::cout << "  [" << std::dec << count << "]"
-						<< " DllBase: 0x" << std::hex << entry.DllBase
-						<< " Node: 0x" << current
-						<< " Flink: 0x" << node.Flink
-						<< " Blink: 0x" << node.Blink << "\n";
-
-					previous = current;
-					current = node.Flink;
-					++count;
-				}
-
-				if (current != headAddress) {
-					valid = false;
-					std::cout << "  ERROR: List did not return to head\n";
-				}
-
-				if (head.Blink != previous) {
-					valid = false;
-					std::cout << "  ERROR: Head Blink does not match last node\n";
-				}
-
-				if (count != modules().loadOrder().size()) {
-					valid = false;
-					std::cout << "  ERROR: Unexpected module count\n";
-				}
-
-				std::cout << (valid ? "  PASS\n" : "  FAIL\n");
-			};
-
-		verifyList(
-			"InLoadOrderModuleList",
-			offsetof(PEB_LDR_DATA, InLoadOrderModuleList),
-			offsetof(LDR_DATA_TABLE_ENTRY, InLoadOrderLinks)
-		);
-
-		verifyList(
-			"InMemoryOrderModuleList",
-			offsetof(PEB_LDR_DATA, InMemoryOrderModuleList),
-			offsetof(LDR_DATA_TABLE_ENTRY, InMemoryOrderLinks)
-		);
-
-		verifyList(
-			"InInitializationOrderModuleList",
-			offsetof(PEB_LDR_DATA, InInitializationOrderModuleList),
-			offsetof(LDR_DATA_TABLE_ENTRY, InInitializationOrderLinks)
-		);
-
-		std::cout << std::dec;
-
-		return MemoryStatus::Success;
+		return {};
 	}
-
 
 	std::expected<Thread*, ThreadError> Process::createThread(const ThreadCreateInfo& info) {
 
@@ -314,38 +168,19 @@ namespace emu {
 		}
 
 		auto thread = std::make_unique<Thread>(memoryManager_);
-		
-		MemoryStatus status = thread->initializeStack(info.stackReserveSize, info.stackCommitSize);
 
-		if (status != MemoryStatus::Success) {
-			return std::unexpected(ThreadError{
-				.status = ThreadStatus::StackInitializationFailed,
-				.memoryStatus = status
-				});
-		}
+		auto status = thread->initializeStack(info.stackReserveSize, info.stackCommitSize);
+		if (!status) return std::unexpected(status.error());
 
-		const uint32_t threadId = nextThread_++;
-
-		status = thread->initializeTeb(pebAddress(), processId(), threadId);
-
-		if (status != MemoryStatus::Success) {
-			return std::unexpected(ThreadError{
-				.status = ThreadStatus::TebInitializationFailed,
-				.memoryStatus = status
-				});
-		}
+		status = thread->initializeTeb(pebAddress(), processId(), nextThread_);
+		if (!status) return std::unexpected(status.error());
 
 		status = thread->initializeContext(info.entryPoint, info.returnAddress);
+		if (!status) return std::unexpected(status.error());
 
-		if (status != MemoryStatus::Success) {
-			return std::unexpected(ThreadError{
-				.status = ThreadStatus::ContextInitializationFailed,
-				.memoryStatus = status
-				});
-		}
-
+		++nextThread_;
 		Thread* result = thread.get();
-		
+
 		threads_.push_back(std::move(thread));
 
 		if (primaryThread_ == nullptr) {

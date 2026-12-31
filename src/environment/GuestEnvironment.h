@@ -2,6 +2,8 @@
 #pragma once 
 
 #include <string>
+#include <expected>
+#include <variant>
 
 #include "loader/ApiSetResolver.h"
 #include "GuestFileSystem.h"
@@ -24,11 +26,18 @@
 
 namespace emu {
 
+	enum class EnvironmentStage { OpenRoot, LocateSchema, LoadSchema };
+
+	struct EnvironmentError {
+		EnvironmentStage stage;
+		std::variant<FileSystemError, ApiSetError> cause;
+	};
+
 	class GuestEnvironment {
 
 	public:
 
-		bool initialize(const std::filesystem::path& rootDirectory);
+		[[nodiscard]] std::expected<void, EnvironmentError> initialize(const std::filesystem::path& rootDirectory);
 
 		const GuestFileSystem& filesystem() const { return filesystem_;  }
 

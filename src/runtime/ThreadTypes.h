@@ -20,7 +20,8 @@ namespace emu {
 
     enum class ThreadStatus {
         InvalidProcessState,
-        InvalidImage,
+        InvalidThreadState,
+        InvalidStackSize,
         StackInitializationFailed,
         TebInitializationFailed,
         ContextInitializationFailed
@@ -36,7 +37,7 @@ namespace emu {
 
     struct ThreadError {
         ThreadStatus status;
-        std::optional<MemoryStatus> memoryStatus;
+        std::optional<MemoryError> cause;
     };
 
 

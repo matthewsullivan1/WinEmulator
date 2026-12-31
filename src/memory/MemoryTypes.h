@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "MemoryConst.h"
+#include "MemoryError.h"
 #include "common/Types.h"
 
 namespace emu {
@@ -25,31 +26,6 @@ namespace emu {
         Read,
         Write,
         Execute
-    };
-
-    enum class MemoryStatus {
-        Success,
-
-        InvalidSize,
-        InvalidAddress,
-        AddressOverflow,
-        MisalignedAddress,
-        NoFreeAddress,
-
-        AddressMapped,
-        AlreadyReserved,
-        AlreadyCommitted,
-
-        NotMapped,
-        NotReserved,
-        NotCommitted,
-
-        RangeCrossesRegion,
-
-        ProtectionViolation,
-        AccessViolation,
-        RegionNotFound,
-        InvalidRelease
     };
 
     enum class MemoryFaultReason {
@@ -102,15 +78,6 @@ namespace emu {
         PageProtection protection = PageProtection::NoAccess;
         PageProtection allocationProtection = PageProtection::NoAccess;
         RegionType type = RegionType::Private;
-    };
-
-    struct MemoryResult {
-        MemoryStatus status;
-        size_t bytesTransferred = 0;
-
-        bool succeeded() const {
-            return status == MemoryStatus::Success;
-        }
     };
 
     constexpr bool canRead(PageProtection protection) noexcept {
