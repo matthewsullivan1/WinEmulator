@@ -15,9 +15,9 @@
 #include "ThreadTypes.h"
 #include "common/Types.h"
 #include "memory/MemoryTypes.h"
-#include "windows/NtStructs.h"
-#include "windows/WinStructs.h"
-#include "windows/WinTypes.h"
+#include "windows/LoaderStructs.h"
+#include "windows/NtTypes.h"
+#include "windows/ProcessStructs.h"
 
 using win::PEB;
 using win::PEB_LDR_DATA;

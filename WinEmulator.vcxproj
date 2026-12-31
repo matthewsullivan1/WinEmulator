@@ -34,9 +34,12 @@
     <ClInclude Include="src\runtime\ModuleManager.h" />
     <ClInclude Include="src\runtime\Process.h" />
     <ClInclude Include="src\runtime\RuntimeBootstrap.h" />
-    <ClInclude Include="src\windows\NtStructs.h" />
+    <ClInclude Include="src\windows\NtTypes.h" />
     <ClInclude Include="src\windows\PeStructs.h" />
-    <ClInclude Include="src\windows\WinStructs.h" />
+    <ClInclude Include="src\windows\ApiSetStructs.h" />
+    <ClInclude Include="src\windows\LoaderStructs.h" />
+    <ClInclude Include="src\windows\ProcessStructs.h" />
+    <ClInclude Include="src\windows\ThreadStructs.h" />
     <ClInclude Include="src\windows\WinTypes.h" />
   </ItemGroup>
   <ItemGroup>

@@ -6,7 +6,7 @@
 #include "common/Types.h"
 #include "memory/MemoryConst.h"
 #include "memory/MemoryTypes.h"
-#include "windows/WinStructs.h"
+#include "windows/ThreadStructs.h"
 
 using win::TEB;
 
@@ -69,11 +69,13 @@ namespace emu {
 
 		TEB teb{};
 
-		teb.ProcessId = processId;
-		teb.ThreadId = threadId;
-		teb.StackBase = stackBase_;
-		teb.StackLimit = stackLimit_;
-		teb.PebAddress = pebAddress;
+		teb.NtTib.StackBase = stackBase_;
+		teb.NtTib.StackLimit = stackLimit_;
+		teb.DeallocationStack = stackReservationBase_;
+		teb.ClientId.UniqueProcess = processId;
+		teb.ClientId.UniqueThread = threadId;
+		teb.RealClientId = teb.ClientId;
+		teb.ProcessEnvironmentBlock = pebAddress;
 
 		auto allocation = manager_.allocate(
 			0,
@@ -85,7 +87,9 @@ namespace emu {
 		if (!allocation) return std::unexpected(ThreadError{ThreadStatus::TebInitializationFailed, allocation.error()});
 		const auto tebAddress = *allocation;
 
-		teb.TebAddress = tebAddress;
+		teb.NtTib.Self = tebAddress;
+		teb.StaticUnicodeString.Buffer = tebAddress + offsetof(TEB, StaticUnicodeBuffer);
+		teb.StaticUnicodeString.MaximumLength = static_cast<win::WORD>(sizeof(teb.StaticUnicodeBuffer));
 
 		auto status = manager_.writeObject(tebAddress, teb);
 

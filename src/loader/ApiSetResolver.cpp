@@ -10,20 +10,12 @@
 #include <string_view>
 
 #include "pe/PEFile.h"
-#include "windows/PeStructs.h"
-#include "windows/WinStructs.h"
-#include "windows/WinTypes.h"
+#include "windows/ApiSetStructs.h"
 
-using win::IMAGE_SECTION_HEADER;
 using win::API_SET_NAMESPACE;
 using win::API_SET_NAMESPACE_ENTRY;
 using win::API_SET_HASH_ENTRY;
 using win::API_SET_VALUE_ENTRY;
-
-using win::BYTE;
-using win::ULONG;
-
-#define API_SET_SCHEMA_ENTRY_FLAGS_SEALED 1
 
 namespace emu {
 

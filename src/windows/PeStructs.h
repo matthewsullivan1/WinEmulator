@@ -1,7 +1,8 @@
-// Explicit PE32 structures
+// PE32+ structures for the x64 guest
 #pragma once
 
 #include <cstddef>
+#include <type_traits>
 
 #include "windows/WinTypes.h"
 
@@ -327,12 +328,6 @@ namespace win {
             (ntheader)->FileHeader.SizeOfOptionalHeader)
 
 
-    static_assert(sizeof(BYTE) == 1);
-    static_assert(sizeof(WORD) == 2);
-    static_assert(sizeof(DWORD) == 4);
-    static_assert(sizeof(LONG) == 4);
-    static_assert(sizeof(ULONGLONG) == 8);
-
     static_assert(sizeof(IMAGE_DOS_HEADER) == 64);
     static_assert(offsetof(IMAGE_DOS_HEADER, e_lfanew) == 0x3C);
 
@@ -347,7 +342,10 @@ namespace win {
     static_assert(sizeof(IMAGE_EXPORT_DIRECTORY) == 40);
     static_assert(sizeof(IMAGE_BASE_RELOCATION) == 8);
     static_assert(sizeof(RUNTIME_FUNCTION) == 12);
+    static_assert(std::is_standard_layout_v<IMAGE_TLS_DIRECTORY64> && std::is_trivially_copyable_v<IMAGE_TLS_DIRECTORY64>);
     static_assert(sizeof(IMAGE_TLS_DIRECTORY64) == 40);
+    static_assert(offsetof(IMAGE_TLS_DIRECTORY64, AddressOfIndex) == 0x10);
+    static_assert(offsetof(IMAGE_TLS_DIRECTORY64, AddressOfCallBacks) == 0x18);
     static_assert(sizeof(IMAGE_DEBUG_DIRECTORY) == 28);
     static_assert(offsetof(IMAGE_IMPORT_BY_NAME, Name) == 2);
 

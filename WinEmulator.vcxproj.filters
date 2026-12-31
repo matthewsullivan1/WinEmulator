@@ -39,13 +39,22 @@
     <ClInclude Include="src\runtime\Process.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="src\windows\WinStructs.h">
+    <ClInclude Include="src\windows\ApiSetStructs.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\windows\LoaderStructs.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\windows\ProcessStructs.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\windows\ThreadStructs.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\common\Types.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="src\windows\NtStructs.h">
+    <ClInclude Include="src\windows\NtTypes.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\windows\WinTypes.h">

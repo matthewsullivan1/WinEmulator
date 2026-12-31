@@ -7,9 +7,15 @@
 #include <string_view>
 
 #include "common/Diagnostics.h"
+#include "memory/MemoryConst.h"
 #include "pe/MappedPe.h"
 #include "runtime/RuntimeBootstrap.h"
-#include "windows/WinStructs.h"
+#include "windows/ApiSetStructs.h"
+#include "windows/LoaderStructs.h"
+#include "windows/NtTypes.h"
+#include "windows/PeStructs.h"
+#include "windows/ProcessStructs.h"
+#include "windows/ThreadStructs.h"
 
 namespace {
 using namespace emu;
@@ -128,10 +134,32 @@ bool verifyProcess(Process& process) {
     CHECK(ctx.rsp == thread->stackBase() - 40 && ctx.rsp >= thread->stackLimit());
     auto& memory = process.memory();
     CHECK(memory.readObject<ptr_t>(ctx.rsp) == 0);
+    auto region = memory.query(ctx.gsBase);
+    CHECK(region && region->state == MemoryState::Committed && region->regionSize == 2 * PAGE_SIZE);
+    CHECK(region->protection == PageProtection::ReadWrite);
     auto teb = memory.readObject<win::TEB>(ctx.gsBase);
-    CHECK(teb && teb->PebAddress == process.pebAddress() && teb->ThreadId == 1);
-    auto peb = memory.readObject<win::PEB>(teb->PebAddress);
+    CHECK(teb && teb->NtTib.Self == ctx.gsBase);
+    CHECK(teb->NtTib.StackBase == thread->stackBase() && teb->NtTib.StackLimit == thread->stackLimit());
+    CHECK(teb->DeallocationStack == thread->stackReservationBase());
+    CHECK(teb->ClientId.UniqueProcess == process.processId() && teb->ClientId.UniqueThread == thread->threadId());
+    CHECK(teb->RealClientId.UniqueProcess == process.processId() && teb->RealClientId.UniqueThread == thread->threadId());
+    CHECK(teb->ProcessEnvironmentBlock == process.pebAddress());
+    CHECK(teb->StaticUnicodeString.Buffer == ctx.gsBase + offsetof(win::TEB, StaticUnicodeBuffer));
+    CHECK(teb->StaticUnicodeString.Length == 0 && teb->StaticUnicodeString.MaximumLength == sizeof(teb->StaticUnicodeBuffer));
+    CHECK(teb->LastErrorValue == 0 && teb->LastStatusValue == 0);
+    CHECK(teb->ThreadLocalStoragePointer == 0 && teb->TlsSlots[63] == 0 && teb->TlsExpansionSlots == 0);
+
+    // Also read fixed GS offsets independently of the C++ field names.
+    CHECK(memory.readObject<ptr_t>(ctx.gsBase + 0x30) == ctx.gsBase);
+    CHECK(memory.readObject<ptr_t>(ctx.gsBase + 0x60) == process.pebAddress());
+    CHECK(memory.readObject<uint8_t>(ctx.gsBase + 0x1837) == 0);
+
+    auto peb = memory.readObject<win::PEB>(teb->ProcessEnvironmentBlock);
     CHECK(peb && peb->ImageBaseAddress == image->baseAddress);
+    auto ldr = memory.readObject<win::PEB_LDR_DATA>(peb->Ldr);
+    CHECK(ldr && ldr->Length == sizeof(win::PEB_LDR_DATA));
+    auto entry = memory.readObject<win::LDR_DATA_TABLE_ENTRY>(image->ldrEntryAddress);
+    CHECK(entry && entry->DllBase == image->baseAddress && entry->EntryPoint == image->entryPoint);
     CHECK(readMappedPeHeaders(memory, *image));
 
     auto verifyList = [&](size_t headOffset, size_t nodeOffset) {
@@ -212,6 +240,18 @@ bool bootstrapTests() {
     CHECK(!repeated && repeated.error().stage == BootstrapStage::ValidateState);
     CHECK(std::get<BootstrapStatus>(repeated.error().cause) == BootstrapStatus::InvalidProcessState);
     CHECK(primary == p.primaryThread() && peb == p.pebAddress() && verifyProcess(p));
+
+    // Two threads share a PEB but have independent TEBs, including the final byte on page two.
+    auto second = p.createThread({primary->context().rip, 0, ALLOCATION_GRANULARITY, PAGE_SIZE});
+    CHECK(second);
+    const auto base = (*second)->context().gsBase;
+    CHECK(base != primary->tebAddress());
+    CHECK(p.memory().writeObject<uint8_t>(base + 0x1837, 0x5A));
+    auto teb = p.memory().readObject<win::TEB>(base);
+    CHECK(teb && teb->NtTib.Self == base && teb->ProcessEnvironmentBlock == peb);
+    CHECK(teb->ClientId.UniqueThread == 2 && teb->EffectiveContainerId.Data4[7] == 0x5A);
+    CHECK(p.memory().readObject<uint8_t>(primary->tebAddress() + 0x1837) == 0);
+
     auto missing = loader.loadModule("absent.dll");
     CHECK(!missing && missing.error().cause && std::get<FileSystemError>(*missing.error().cause) == FileSystemError::FileNotFound);
     CHECK(missing.error().module == "absent.dll");
