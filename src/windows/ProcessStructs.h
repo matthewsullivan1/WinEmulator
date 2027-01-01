@@ -9,6 +9,89 @@
 // Microsoft ntdll.pdb A372A05A-DCAA-11CA-41FD-4A931AB93BB3, DBI age 1.
 namespace win {
 
+    struct CURDIR {
+        UNICODE_STRING DosPath;
+        HANDLE Handle;              // open handle to directory to prevent deletion while in use by process
+    };
+
+    static_assert(sizeof(CURDIR) == 0x18);
+    static_assert(offsetof(CURDIR, Handle) == 0x10);
+
+    struct RTL_DRIVE_LETTER_CURDIR {
+        WORD Flags;
+        WORD Length;
+        ULONG TimeStamp;
+        STRING DosPath;
+    };
+
+    static_assert(sizeof(RTL_DRIVE_LETTER_CURDIR) == 0x18);
+    static_assert(offsetof(RTL_DRIVE_LETTER_CURDIR, DosPath) == 0x08);
+
+    struct RTL_USER_PROCESS_PARAMETERS {
+        ULONG MaximumLength;                            // 0x000        Total capacity allocated for parameter block, including the strings that follow the struct
+        ULONG Length;                                   // 0x004        Length of parameter block - struct + strings - note that max length includes extra space following the params
+        ULONG Flags;                                    // 0x008
+        ULONG DebugFlags;                               // 0x00C
+
+        HANDLE ConsoleHandle;                           // 0x010
+        ULONG ConsoleFlags;                             // 0x018
+        HANDLE StandardInput;                           // 0x020
+        HANDLE StandardOutput;                          // 0x028
+        HANDLE StandardError;                           // 0x030
+
+        CURDIR CurrentDirectory;                        // 0x038
+        UNICODE_STRING DllPath;                         // 0x050
+        UNICODE_STRING ImagePathName;                   // 0x060
+        UNICODE_STRING CommandLine;                     // 0x070
+        PVOID Environment;                              // 0x080
+
+        ULONG StartingX;                                // 0x088
+        ULONG StartingY;                                // 0x08C
+        ULONG CountX;                                   // 0x090
+        ULONG CountY;                                   // 0x094
+        ULONG CountCharsX;                              // 0x098
+        ULONG CountCharsY;                              // 0x09C
+        ULONG FillAttribute;                            // 0x0A0
+        ULONG WindowFlags;                              // 0x0A4
+        ULONG ShowWindowFlags;                          // 0x0A8
+
+        UNICODE_STRING WindowTitle;                     // 0x0B0
+        UNICODE_STRING DesktopInfo;                     // 0x0C0
+        UNICODE_STRING ShellInfo;                       // 0x0D0
+        UNICODE_STRING RuntimeData;                     // 0x0E0
+
+        RTL_DRIVE_LETTER_CURDIR CurrentDirectores[32];  // 0x0F0
+
+        ULONGLONG EnvironmentSize;                      // 0x3F0
+        ULONGLONG EnvironmentVersion;                   // 0x3F8
+        PVOID PackageDependencyData;                    // 0x400
+        ULONG ProcessGroupId;                           // 0x408
+        ULONG LoaderThreads;                            // 0x40C
+        UNICODE_STRING RedirectionDllName;              // 0x410
+        UNICODE_STRING HeapPartitionName;               // 0x420
+
+        PVOID DefaultThreadpoolCpuSetMasks;             // 0x430
+        ULONG DefaultThreadpoolCpuSetMaskCount;         // 0x438
+        ULONG DefaultThreadpoolThreadMaximum;           // 0x43C
+    }; // RTL_USER_PROCESS_PARAMETERS
+
+    static_assert(sizeof(RTL_USER_PROCESS_PARAMETERS) == 0x440);
+    static_assert(alignof(RTL_USER_PROCESS_PARAMETERS) == 8);
+    static_assert(std::is_standard_layout_v<RTL_USER_PROCESS_PARAMETERS>);
+    static_assert(std::is_trivially_copyable_v<RTL_USER_PROCESS_PARAMETERS>);
+
+    static_assert(offsetof(RTL_USER_PROCESS_PARAMETERS, StandardInput) == 0x020);
+    static_assert(offsetof(RTL_USER_PROCESS_PARAMETERS, CurrentDirectory) == 0x038);
+    static_assert(offsetof(RTL_USER_PROCESS_PARAMETERS, DllPath) == 0x050);
+    static_assert(offsetof(RTL_USER_PROCESS_PARAMETERS, ImagePathName) == 0x060);
+    static_assert(offsetof(RTL_USER_PROCESS_PARAMETERS, CommandLine) == 0x070);
+    static_assert(offsetof(RTL_USER_PROCESS_PARAMETERS, Environment) == 0x080);
+    static_assert(offsetof(RTL_USER_PROCESS_PARAMETERS, WindowTitle) == 0x0B0);
+    static_assert(offsetof(RTL_USER_PROCESS_PARAMETERS, CurrentDirectores) == 0x0F0);
+    static_assert(offsetof(RTL_USER_PROCESS_PARAMETERS, EnvironmentSize) == 0x3F0);
+    static_assert(offsetof(RTL_USER_PROCESS_PARAMETERS, DefaultThreadpoolThreadMaximum) == 0x43C);
+
+
     struct PEB {
         BYTE InheritedAddressSpace;                     // 0x000
         BYTE ReadImageFileExecOptions;                  // 0x001
@@ -147,7 +230,9 @@ namespace win {
             SixtySecondEnabled = 0x00000001,
             Reserved = 0xFFFFFFFE,
         };
-    };
+    }; // PEB
+
+
 
     static_assert(std::is_standard_layout_v<PEB> && std::is_trivially_copyable_v<PEB>);
     static_assert(alignof(PEB) == 8);

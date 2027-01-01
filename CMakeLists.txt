@@ -74,7 +74,7 @@ add_library(emu_core STATIC
     src/environment/GuestFileSystem.h
     src/environment/GuestFileSystem.cpp
     src/environment/FileSystemTypes.h
-    src/runtime/RuntimeTypes.h
+    src/runtime/BootstrapTypes.h
     src/windows/ApiSetStructs.h
     src/windows/LoaderStructs.h
     src/windows/NtTypes.h
@@ -82,6 +82,7 @@ add_library(emu_core STATIC
     src/windows/ProcessStructs.h
     src/windows/ThreadStructs.h
     src/windows/WinTypes.h
+    src/runtime/ProcessTypes.h
 )
 
 target_include_directories(emu_core PUBLIC

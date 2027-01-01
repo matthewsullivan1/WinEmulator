@@ -19,6 +19,13 @@ namespace win {
         PVOID Buffer;
     };
 
+    struct STRING {
+        WORD Length;
+        WORD MaximumLength;
+        DWORD Padding;
+        PVOID Buffer;
+    };
+
     struct CLIENT_ID {
         HANDLE UniqueProcess;
         HANDLE UniqueThread;
@@ -60,5 +67,7 @@ namespace win {
     static_assert(sizeof(RTL_BALANCED_NODE) == 0x18 && offsetof(RTL_BALANCED_NODE, ParentValue) == 0x10);
     static_assert(std::is_standard_layout_v<UNICODE_STRING> && std::is_trivially_copyable_v<UNICODE_STRING>);
     static_assert(std::is_standard_layout_v<LIST_ENTRY> && std::is_trivially_copyable_v<LIST_ENTRY>);
+    static_assert(sizeof(STRING) == 0x10);
+    static_assert(offsetof(STRING, Buffer) == 0x08);
 
 } // namespace win

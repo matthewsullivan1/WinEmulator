@@ -5,7 +5,8 @@
 
 #include "Process.h"
 #include "loader/Loader.h"
-#include "RuntimeTypes.h"
+#include "BootstrapTypes.h"
+#include "ProcessTypes.h"
 
 namespace emu {
 
@@ -15,7 +16,7 @@ namespace emu {
 
 		RuntimeBootstrap(Process& process, Loader& loader);
 
-		[[nodiscard]] std::expected<void, BootstrapError> initialize(std::u16string_view executablePath);
+		[[nodiscard]] std::expected<void, BootstrapError> initialize(std::u16string_view executablePath, const ProcessCreateInfo& processInfo);
 
 	private:
 		Process& process_;

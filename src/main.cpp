@@ -6,6 +6,7 @@
 #include "runtime/Module.h"
 #include "runtime/Process.h"
 #include "runtime/RuntimeBootstrap.h"
+#include "runtime/ProcessTypes.h"
 
 #include <GLFW/glfw3.h>
 #include "imgui.h"
@@ -24,11 +25,26 @@ int main() {
         return 1;
     }
 
+    emu::ProcessCreateInfo info{
+        .executablePath = u"C:\\prog.exe",
+        .commandLine = u"\"C:\\prog.exe\" --verbose",
+        .currentDirectory = u"C:\\",
+        .environment = {
+            u"PATH=C:\\Windows\\System32;C:\\Windows",
+            u"SystemDrive=C:",
+            u"SystemRoot=C:\\Windows",
+            u"TEMP=C:\\Windows\\Temp",
+            u"TMP=C:\\Windows\\Temp",
+            u"USERNAME=User",
+            u"WINDIR=C:\\Windows"
+        }
+    };
+
     emu::Process process(1000);
     emu::Loader loader(process, environment);
     emu::RuntimeBootstrap runtime(process, loader);
 
-    auto result = runtime.initialize(uR"(C:\prog.exe)");
+    auto result = runtime.initialize(uR"(C:\prog.exe)", info);
 
     if (!result) {
         std::cerr << "Runtime initialization failed at " << emu::describe(result.error()) << '\n';

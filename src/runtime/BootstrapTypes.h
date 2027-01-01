@@ -1,4 +1,4 @@
-// RuntimeTypes.h
+// BootstrapTypes.h
 
 #pragma once
 
@@ -7,16 +7,9 @@
 #include "memory/MemoryTypes.h"
 #include "ThreadTypes.h"
 #include "loader/LoaderTypes.h"
+#include "ProcessTypes.h"
 
 namespace emu {
-
-    enum class ProcessStatus {
-        MissingMainModule,
-        InvalidProcessState,
-        ModuleNameTooLong
-    };
-
-    using ProcessError = std::variant<ProcessStatus, MemoryError>;
 
     enum class BootstrapStatus {
         InvalidProcessState,
@@ -46,14 +39,4 @@ namespace emu {
         BootstrapStage stage;
         BootstrapCause cause;
     };
-
-    enum class ProcessState {
-        Created,
-        Initializing,
-        Ready,
-        Running,
-        Terminated,
-        Failed
-    };
-
 }

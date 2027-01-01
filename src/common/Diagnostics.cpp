@@ -4,7 +4,7 @@
 
 #include "environment/GuestEnvironment.h"
 #include "pe/MappedPe.h"
-#include "runtime/RuntimeTypes.h"
+#include "runtime/BootstrapTypes.h"
 
 namespace emu {
 

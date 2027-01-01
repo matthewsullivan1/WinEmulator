@@ -12,7 +12,8 @@
 #include "memory/MemoryManager.h"
 #include "memory/MemoryTypes.h"
 #include "ModuleManager.h"
-#include "RuntimeTypes.h"
+#include "BootstrapTypes.h"
+#include "ProcessTypes.h"
 
 namespace emu {
 
@@ -34,7 +35,7 @@ namespace emu {
 
 		ptr_t pebAddress() { return pebAddress_; }
 
-		[[nodiscard]] std::expected<void, ProcessError> initializePeb();
+		[[nodiscard]] std::expected<void, ProcessError> initializePeb(const ProcessCreateInfo& info);
 		[[nodiscard]] std::expected<void, ProcessError> linkModulesList();
 
 		[[nodiscard]] std::expected<Thread*, ThreadError> createThread(const ThreadCreateInfo& info);
@@ -61,5 +62,7 @@ namespace emu {
 		std::uint32_t nextThread_ = 1;
 
 		ProcessState processState_ = ProcessState::Created;
+
+		std::expected<ptr_t, ProcessError> createProcessParameters(const ProcessCreateInfo& processInfo);
 	};
 }
